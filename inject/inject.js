@@ -32,6 +32,12 @@
     var appliedSeq = 0;
     var busy = false;
     var busyStage = null;
+    var networkOnline = true;
+    try {
+      networkOnline = navigator.onLine !== false;
+    } catch (err) {
+      networkOnline = true;
+    }
     var localDirty = false;
     var saveWaiters = [];
     var dirtyPollTimer = null;
@@ -398,6 +404,15 @@
         if (typeof msg.requestId === 'number' && msg.requestId < appliedSeq) return;
         if (typeof msg.requestId === 'number') appliedSeq = msg.requestId;
         status = msg.status;
+        if (typeof status.networkOnline === 'boolean') {
+          var navOnline = true;
+          try {
+            navOnline = navigator.onLine !== false;
+          } catch (err) {
+            navOnline = true;
+          }
+          networkOnline = navOnline && status.networkOnline;
+        }
         if (status.path && !currentPath && status.state !== 'no-file') currentPath = status.path;
         busy = Boolean(status.sync && status.sync.running);
         render();
@@ -506,6 +521,12 @@
           '<svg style="color:' + color + '" '
         );
       }
+      if (kind === 'off') {
+        return cloudSvg('<path d="M5 5l14 14" stroke-width="1.8"/>').replace(
+          '<svg ',
+          '<svg style="color:' + color + '" '
+        );
+      }
       return cloudSvg('').replace('<svg ', '<svg style="color:' + color + '" ');
     }
 
@@ -537,6 +558,26 @@
         };
       }
 
+      if (!networkOnline) {
+        return {
+          kind: 'off',
+          label: '无网络',
+          color: '#8a8f98',
+          detail: localDirty
+            ? '当前无法连接网络；文档有未保存修改，点击会先保存到本地'
+            : '当前无法连接网络，恢复后会自动刷新',
+        };
+      }
+
+      if (offline) {
+        return {
+          kind: 'pending',
+          label: 'OneDrive 离线',
+          color: '#b26a00',
+          detail: '网络已连接，但暂时无法访问 OneDrive；点击仍会尝试同步',
+        };
+      }
+
       if (localDirty) {
         return {
           kind: 'pending',
@@ -558,7 +599,6 @@
         view = { kind: 'out', label: '状态未知', color: '#8a8f98', detail: s.detail || '暂时无法读取同步状态' };
       }
 
-      if (offline) view.label += ' · 离线';
       if (!wsOpen) {
         view.kind = 'out';
         view.label = '同步服务未运行';
@@ -645,6 +685,28 @@
       if (syncRunning()) return;
       checkDirty();
 
+      if (!networkOnline) {
+        if (localDirty) {
+          busyStage = 'saving';
+          busy = true;
+          render();
+          saveBeforeSync().then(function (res) {
+            busy = false;
+            busyStage = null;
+            render();
+            if (res.ok) {
+              showToast('已保存到本地，网络恢复后再同步');
+            } else {
+              showToast(res.error || '保存失败');
+            }
+            setTimeout(checkDirty, 0);
+          });
+        } else {
+          showToast('当前没有网络连接，无法同步');
+        }
+        return;
+      }
+
       if (currentPath && status && status.state === 'out-of-scope') {
         showToast((status && status.detail) || '该文件不在 OneDrive 同步范围');
         return;
@@ -720,6 +782,16 @@
       connect();
 
       window.addEventListener('resize', place, { passive: true });
+      window.addEventListener('online', function () {
+        networkOnline = true;
+        render();
+        connect();
+        scheduleRefresh(0);
+      });
+      window.addEventListener('offline', function () {
+        networkOnline = false;
+        render();
+      });
       document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'visible') {
           connect();

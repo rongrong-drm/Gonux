@@ -17,6 +17,8 @@
   - **待同步**：已保存到磁盘，但还没上传；
   - **未同步**（灰色）：文件不在 `~/OneDrive` 或不在 `sync_list` 范围内；
   - **未保存**：当前窗口还没有保存过的文件；
+  - **无网络**：设备无法连接网络时显示（灰色）；点击会先把未保存修改保存到本地；
+  - **OneDrive 离线**：网络已连接但暂时访问不到 OneDrive 时显示（橙色）；
 - 同步期间显示「保存中… / 同步中…」，完成后提示结果并自动刷新。
 
 ## 系统要求
@@ -154,6 +156,7 @@ GenOffice renderer
 - **保存**：点击同步时如果处于脏状态，会点击应用自己的保存按钮，并等待 `docs:save` / `workbook:save` / `slides:save` / `pdf:save` / `markdown:save` / `html:save` 返回，确认落盘后再开始同步。
 - **路径识别**：从打开/保存/重命名 IPC 中捕获当前文件路径；路径会做 `realpath`，因此 `~/GenOffice -> ~/OneDrive/GenOffice` 这样的软链接也能正确判断。
 - **可点击**：按钮位于标题栏拖动区，显式设置了 `-webkit-app-region: no-drag`，否则点击会被当成拖动窗口。
+- **网络状态**：助手用 1.6 秒超时探测 `graph.microsoft.com:443`，渲染进程同时监听 `navigator.onLine` 的 `online` / `offline` 事件；断网时按钮显示「无网络」。
 
 ## 配置
 

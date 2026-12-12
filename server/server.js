@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
+const net = require('node:net');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
@@ -253,6 +254,45 @@ function readMonitorStatus() {
     downloadFailures:
       (status.sync && status.sync.last_cycle && status.sync.last_cycle.download_failures) || 0,
   };
+}
+
+// Quick "is there a working network path to Microsoft?" probe.
+// Cached: successes for 15s, failures for 3s so a restored network shows up fast.
+let networkCache = { at: 0, online: true };
+let networkPending = null;
+
+function probeNetwork() {
+  const now = Date.now();
+  const ttl = networkCache.online ? 15000 : 3000;
+  if (now - networkCache.at < ttl) return Promise.resolve(networkCache.online);
+  if (networkPending) return networkPending;
+
+  networkPending = new Promise((resolve) => {
+    let settled = false;
+    let socket;
+    const finish = (online) => {
+      if (settled) return;
+      settled = true;
+      networkCache = { at: Date.now(), online };
+      networkPending = null;
+      try {
+        if (socket) socket.destroy();
+      } catch {
+        /* ignore */
+      }
+      resolve(online);
+    };
+    try {
+      socket = net.connect({ host: 'graph.microsoft.com', port: 443 });
+    } catch {
+      finish(false);
+      return;
+    }
+    socket.setTimeout(1600, () => finish(false));
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
+  return networkPending;
 }
 
 let syncState = {
@@ -723,7 +763,9 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'status') {
       try {
+        const networkOnline = await probeNetwork();
         const status = computeStatus({ path: msg.path, name: msg.name });
+        status.networkOnline = networkOnline;
         send({ type: 'status', requestId, status });
       } catch (err) {
         send({ type: 'error', requestId, error: String(err) });
