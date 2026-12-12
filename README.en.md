@@ -1,0 +1,230 @@
+# Gonux
+
+**English** · [简体中文](README.md)
+
+**Gonux = GenOffice OneDrive for Linux** — adds a WPS-style OneDrive sync button to [GenOffice](https://github.com/genspark-ai/genoffice): it shows whether the current document is in sync, and clicking it **saves first, then syncs immediately**.
+
+> Unofficial extension. It does not modify GenOffice's `app.asar`; it only appends a small block to the module preload scripts. GenOffice upgrades overwrite `resources/modules`, so the patch must be re-applied afterwards. Not affiliated with Genspark or Microsoft.
+
+## Features
+
+- Adds a status button to the top-right corner of Docs, Sheets, Slides, PDF, Markdown and HTML windows.
+- The button switches to **Not synced** immediately when you edit a document (it reads the app's own dirty state; it does not poll document content).
+- Clicking the button: saves the current document, stops `onedrive --monitor`, runs a single `onedrive --sync`, then restores the monitor service.
+- Status meanings:
+  - **Synced**: the file on disk matches the OneDrive database.
+  - **Not synced** (orange): the document has unsaved changes; clicking saves first.
+  - **Pending**: saved to disk but not uploaded yet.
+  - **Not synced** (gray): the file is outside `~/OneDrive` or outside `sync_list`.
+  - **Unsaved**: the window has no saved file yet.
+- While working it shows **Saving… / Syncing…**, then a result toast and a refreshed status.
+
+## Requirements
+
+> **You must install [abraunegg/onedrive](https://github.com/abraunegg/onedrive) (the OneDrive command-line client for Linux).**
+> The package name differs by distribution: the Arch family AUR package is `onedrive-abraunegg`; Debian/Ubuntu and Fedora/RHEL families use `onedrive`.
+> Gonux does not talk to Microsoft servers directly and does not implement its own upload/download. Status checks and syncing are delegated to this client.
+> Without it, the button will show "Cannot read sync database" or syncing will fail.
+
+- Linux with a systemd user session.
+- **abraunegg/onedrive**: provides `/usr/bin/onedrive`, `~/.config/onedrive/` and `onedrive.service`.
+- OneDrive login completed, with `~/.config/onedrive/config` and `sync_list` configured.
+- `onedrive.service` user unit enabled (`systemctl --user enable --now onedrive.service`).
+- GenOffice installed at `/opt/GenOffice` (deb/rpm package; for AppImage, extract it first and point `GENOFFICE_ROOT` at the extracted directory).
+- Node.js **22.5+** (uses the built-in `node:sqlite`).
+- `python3` and `bash`.
+
+### Installing abraunegg/onedrive
+
+#### Arch family (Arch / Manjaro / EndeavourOS, etc.)
+
+```bash
+paru -S onedrive-abraunegg
+# or
+yay -S onedrive-abraunegg
+```
+
+#### Debian family (Debian / Ubuntu, using the official abraunegg OBS repository)
+
+> Debian 11/12/13: change `Debian_12` to `Debian_11` / `Debian_12` / `Debian_13`.
+> Ubuntu 22.04 / 24.04 / 25.10 / 26.04: use `xUbuntu_22.04` / `xUbuntu_24.04` / `xUbuntu_25.10` / `xUbuntu_26.04`.
+> The example below uses Debian 12.
+
+```bash
+OBS_DISTRO="Debian_12"
+
+sudo apt update
+sudo apt install -y wget gpg
+wget -qO - "https://download.opensuse.org/repositories/home:/npreining:/debian-ubuntu-onedrive/${OBS_DISTRO}/Release.key" \
+  | gpg --dearmor | sudo tee /usr/share/keyrings/obs-onedrive.gpg >/dev/null
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/obs-onedrive.gpg] https://download.opensuse.org/repositories/home:/npreining:/debian-ubuntu-onedrive/${OBS_DISTRO}/ ./" \
+  | sudo tee /etc/apt/sources.list.d/onedrive.list
+sudo apt update
+sudo apt install --no-install-recommends --no-install-suggests onedrive
+```
+
+#### Red Hat family (Fedora / RHEL / CentOS Stream / Rocky / AlmaLinux)
+
+Fedora:
+
+```bash
+sudo dnf install onedrive
+```
+
+RHEL / CentOS Stream / Rocky / AlmaLinux:
+
+```bash
+# Enable EPEL first (RHEL 8 / 9 / 10)
+sudo dnf install "https://dl.fedoraproject.org/pub/epel/epel-release-latest-$(rpm -E %rhel).noarch.rpm"
+sudo dnf install onedrive
+```
+
+#### First login and background monitoring
+
+```bash
+onedrive --version          # should report v2.5.x or newer from abraunegg
+onedrive                    # first run, follow the prompt to authorize your Microsoft account
+systemctl --user enable --now onedrive.service
+```
+
+Verify the installation:
+
+```bash
+command -v onedrive
+systemctl --user status onedrive.service
+```
+
+Tested with GenOffice 0.14.625 and abraunegg/onedrive 2.5.12.
+
+## Install
+
+```bash
+git clone https://github.com/rongrong-drm/Gonux.git
+cd Gonux
+bash ./install.sh   # if the executable bit is set, ./install.sh also works
+```
+
+`install.sh` will:
+
+1. Install the helper into `~/.local/share/genoffice-onedrive/` and install its `ws` dependency.
+2. Generate a random token at `~/.local/share/genoffice-onedrive/token`.
+3. Install and start `~/.config/systemd/user/genoffice-onedrive-sync.service`.
+4. Use sudo to append the button code to `/opt/GenOffice/resources/modules/*/preload/index.js`.
+
+After installation, **fully quit GenOffice (all windows) and reopen it**.
+
+If the button disappears after a GenOffice upgrade, re-apply the patch:
+
+```bash
+sudo bash ./patch-genoffice.sh
+```
+
+For AppImage or a non-standard install path:
+
+```bash
+GENOFFICE_ROOT=/path/to/squashfs-root/usr/lib/GenOffice bash ./install.sh
+```
+
+## Usage
+
+Open a file under `~/OneDrive/GenOffice`; the sync button appears in the title bar.
+
+1. Edit the document → the button immediately changes to **Not synced**.
+2. Click it → the document is saved → **Syncing…**.
+3. When finished → **Synced**.
+
+Syncing pauses the OneDrive monitor for about 12–18 seconds (3 seconds to stop + about 11 seconds for `onedrive --sync` + restoring the monitor). Changes made during that window are picked up by the monitor after it restarts.
+
+## How it works
+
+```
+GenOffice renderer
+  └─ injected button (preload isolated world)
+        │  WebSocket ws://localhost:47823 (already allowed by GenOffice CSP)
+        ▼
+  ~/.local/share/genoffice-onedrive/server.js
+        ├─ reads ~/.config/onedrive/items.sqlite3 to determine sync status
+        ├─ reads monitor-status.json / sync_list
+        └─ on click: systemctl --user stop onedrive
+                     onedrive --sync --verbose
+                     systemctl --user start --no-block onedrive
+```
+
+- **Dirty-state detection**: each module's quick-access Save button (`.qa-btn`) is `disabled` when there are no unsaved changes and enabled as soon as you edit. The button watches its `disabled` state, so it never reads document contents and adds no polling overhead.
+- **Saving**: if the document is dirty when you click, Gonux clicks the app's own Save button and waits for `docs:save` / `workbook:save` / `slides:save` / `pdf:save` / `markdown:save` / `html:save` to return before starting the sync.
+- **Path detection**: the current path is captured from open/save/rename IPC calls. Paths are passed through `realpath`, so symlinks such as `~/GenOffice -> ~/OneDrive/GenOffice` are handled correctly.
+- **Clickability**: the button sits over the title-bar drag region, so it explicitly sets `-webkit-app-region: no-drag`; otherwise clicks would drag the window instead.
+
+## Configuration
+
+| Environment variable | Default | Purpose |
+| --- | --- | --- |
+| `GENOFFICE_ROOT` | `/opt/GenOffice` | GenOffice install directory (installer/patcher only) |
+| `GENOFFICE_ONEDRIVE_PORT` | `47823` | Local WebSocket port |
+| `GENOFFICE_ONEDRIVE_SYNC_TIMEOUT` | `180000` | Single-sync timeout (milliseconds) |
+| `ONEDRIVE_CONFIG_DIR` | `~/.config/onedrive` | Where the helper reads config/database |
+| `ONEDRIVE_BIN` | `/usr/bin/onedrive` | Path to the onedrive executable |
+
+To add environment variables to the service:
+
+```bash
+systemctl --user edit genoffice-onedrive-sync.service
+```
+
+```ini
+[Service]
+Environment=GENOFFICE_ONEDRIVE_SYNC_TIMEOUT=300000
+```
+
+Then restart it:
+
+```bash
+systemctl --user restart genoffice-onedrive-sync.service
+```
+
+## Limitations and security
+
+- Linux + systemd only; macOS and Windows are not supported.
+- Implemented by modifying `/opt/GenOffice/resources/modules/**/preload/index.js`. **GenOffice upgrades overwrite these files**, so run `sudo bash ./patch-genoffice.sh` again after an upgrade.
+- The helper listens only on `127.0.0.1` / `::1` and validates a random token. The token is embedded in root-readable preload files, so the trust model is a single-user desktop; it is not intended for shared multi-user machines.
+- Syncing means "stop monitor → one-shot sync → restore monitor". If the sync times out, the app is not blocked and the monitor is still restored.
+- UI compatibility with future GenOffice versions is not guaranteed. If the button disappears or stops updating after an upgrade, open an issue with your GenOffice version.
+
+## Uninstall
+
+```bash
+bash ./uninstall.sh
+```
+
+This stops and removes the user service, restores the six module preload files, and deletes `~/.local/share/genoffice-onedrive/`. Then fully quit and reopen GenOffice.
+
+## Project layout
+
+```
+Gonux/
+├── install.sh                 # one-shot installer (service + patch)
+├── uninstall.sh               # uninstaller
+├── patch-genoffice.sh         # apply/remove the preload patch only
+├── inject/inject.js           # button code injected into preloads (with __PORT__/__TOKEN__ placeholders)
+├── server/
+│   ├── server.js              # local WebSocket helper
+│   ├── package.json
+│   └── package-lock.json
+├── LICENSE
+├── README.md
+└── README.en.md
+```
+
+## Naming note
+
+The public project name is **Gonux**. To avoid breaking existing installations, the internal systemd unit, data directory and environment variables still use the old names:
+
+- `genoffice-onedrive-sync.service`
+- `~/.local/share/genoffice-onedrive/`
+- `GENOFFICE_ONEDRIVE_*`
+
+These are implementation details and do not affect usage. A future release can migrate them without user-visible changes.
+
+## License
+
+Apache-2.0. GenOffice itself is also Apache-2.0; this project is an independent external patch and does not contain GenOffice source code.

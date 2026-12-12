@@ -1,5 +1,7 @@
 # Gonux
 
+**简体中文** · [English](README.en.md)
+
 **Gonux = GenOffice OneDrive for Linux** — 给 [GenOffice](https://github.com/genspark-ai/genoffice) 加一个类似 WPS 的 OneDrive 手动同步按钮：实时显示当前文档是否已同步，点击后**先保存、再立即同步**。
 
 > 非官方扩展。不修改 GenOffice 的 `app.asar`，只在其模块 preload 末尾追加一段代码；GenOffice 升级覆盖 `resources/modules` 后需要重新执行补丁。与 Genspark、Microsoft 均无关联。
@@ -19,12 +21,13 @@
 
 ## 系统要求
 
-> **必须安装 [abraunegg/onedrive](https://github.com/abraunegg/onedrive)（Linux 上的 OneDrive 命令行客户端，Arch/CachyOS 包名 `onedrive-abraunegg`）。**
+> **必须安装 [abraunegg/onedrive](https://github.com/abraunegg/onedrive)（Linux 上的 OneDrive 命令行客户端）。**
+> 不同发行版的包名不同：Arch 系 AUR 叫 `onedrive-abraunegg`；Debian / Ubuntu 与 Fedora / RHEL 系都叫 `onedrive`。
 > 本项目不直接连接微软服务器，也不会自己上传/下载文件；状态检查和同步都复用这个客户端。
 > 没有它，按钮会显示「无法读取同步数据库」或同步失败。
 
 - Linux + systemd 用户服务；
-- **`onedrive-abraunegg`**：提供 `/usr/bin/onedrive`、`~/.config/onedrive/` 和 `onedrive.service`；
+- **abraunegg/onedrive**：提供 `/usr/bin/onedrive`、`~/.config/onedrive/` 和 `onedrive.service`；
 - 已完成 OneDrive 登录，并配置好 `~/.config/onedrive/config`、`sync_list`；
 - `onedrive.service` 用户服务已启用（`systemctl --user enable --now onedrive.service`）；
 - GenOffice 安装在 `/opt/GenOffice`（deb/rpm 包；AppImage 需先解包并用 `GENOFFICE_ROOT` 指定路径）；
@@ -33,25 +36,65 @@
 
 ### 安装 abraunegg/onedrive
 
-Arch / CachyOS（AUR）：
+#### Arch 系（Arch / Manjaro / EndeavourOS 等）
 
 ```bash
 paru -S onedrive-abraunegg
-onedrive --version          # 应显示 v2.5.x
+# 或
+yay -S onedrive-abraunegg
+```
+
+#### Debian 系（Debian / Ubuntu，使用 abraunegg 官方 OBS 仓库）
+
+> Debian 11/12/13 分别把 `Debian_12` 换成 `Debian_11` / `Debian_12` / `Debian_13`；
+> Ubuntu 22.04 / 24.04 / 25.10 / 26.04 分别用 `xUbuntu_22.04` / `xUbuntu_24.04` / `xUbuntu_25.10` / `xUbuntu_26.04`。
+> 下面以 Debian 12 为例。
+
+```bash
+OBS_DISTRO="Debian_12"
+
+sudo apt update
+sudo apt install -y wget gpg
+wget -qO - "https://download.opensuse.org/repositories/home:/npreining:/debian-ubuntu-onedrive/${OBS_DISTRO}/Release.key" \
+  | gpg --dearmor | sudo tee /usr/share/keyrings/obs-onedrive.gpg >/dev/null
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/obs-onedrive.gpg] https://download.opensuse.org/repositories/home:/npreining:/debian-ubuntu-onedrive/${OBS_DISTRO}/ ./" \
+  | sudo tee /etc/apt/sources.list.d/onedrive.list
+sudo apt update
+sudo apt install --no-install-recommends --no-install-suggests onedrive
+```
+
+#### 红帽系（Fedora / RHEL / CentOS Stream / Rocky / AlmaLinux）
+
+Fedora：
+
+```bash
+sudo dnf install onedrive
+```
+
+RHEL / CentOS Stream / Rocky / AlmaLinux：
+
+```bash
+# 先启用 EPEL（RHEL 8 / 9 / 10）
+sudo dnf install "https://dl.fedoraproject.org/pub/epel/epel-release-latest-$(rpm -E %rhel).noarch.rpm"
+sudo dnf install onedrive
+```
+
+#### 首次登录与常驻监控
+
+```bash
+onedrive --version          # 应显示 v2.5.x 或更新的 abraunegg 版本
 onedrive                    # 首次运行，按提示完成微软账号授权
 systemctl --user enable --now onedrive.service
 ```
 
-Debian / Ubuntu / Fedora 等发行版请按
-[abraunegg/onedrive 安装说明](https://github.com/abraunegg/onedrive/blob/master/docs/INSTALL.md)
-安装。装好后确认：
+装好后确认：
 
 ```bash
 command -v onedrive
 systemctl --user status onedrive.service
 ```
 
-测试环境：GenOffice 0.14.625，onedrive-abraunegg 2.5.12。
+测试环境：GenOffice 0.14.625，abraunegg/onedrive 2.5.12。
 
 ## 安装
 
@@ -164,7 +207,8 @@ Gonux/
 │   ├── package.json
 │   └── package-lock.json
 ├── LICENSE
-└── README.md
+├── README.md
+└── README.en.md
 ```
 
 ## License
