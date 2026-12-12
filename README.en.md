@@ -19,6 +19,7 @@
   - **Unsaved**: the window has no saved file yet.
   - **No network**: shown when the device has no network connection (gray); clicking saves unsaved changes locally first.
   - **OneDrive offline**: shown when the network is up but OneDrive is temporarily unreachable (orange).
+- Below a 500 px window width it collapses to an icon-only button; hovering still shows the full status.
 - While working it shows **Saving… / Syncing…**, then a result toast and a refreshed status.
 
 ## Requirements
@@ -157,6 +158,7 @@ GenOffice renderer
 - **Path detection**: the current path is captured from open/save/rename IPC calls. Paths are passed through `realpath`, so symlinks such as `~/GenOffice -> ~/OneDrive/GenOffice` are handled correctly.
 - **Clickability**: the button sits over the title-bar drag region, so it explicitly sets `-webkit-app-region: no-drag`; otherwise clicks would drag the window instead.
 - **Network state**: the helper probes `graph.microsoft.com:443` with a 1.6 s timeout, and the renderer also listens to `navigator.onLine` `online` / `offline` events; with no network the button shows **No network**.
+- **Narrow windows**: below 500 px the button switches to icon-only mode; the `title` tooltip still contains the status, path and details.
 
 ## Configuration
 

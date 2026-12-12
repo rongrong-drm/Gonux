@@ -473,17 +473,20 @@
         '#__genoffice_onedrive_sync button{display:flex;align-items:center;gap:4px;padding:2px 8px;' +
         'margin:0;border-radius:6px;border:1px solid var(--border,#d0d4da);' +
         'background:var(--surface,#fff);color:var(--text,#1f2328);font-family:inherit;font-size:12px;' +
-        'font-weight:normal;line-height:18px;cursor:pointer;user-select:none;white-space:nowrap;' +
+        'font-weight:normal;line-height:18px;min-height:23.33px;box-sizing:border-box;cursor:pointer;user-select:none;white-space:nowrap;' +
         'box-shadow:none;transition:background .12s ease,border-color .12s ease;' +
         'pointer-events:auto;-webkit-app-region:no-drag;app-region:no-drag}' +
         '#__genoffice_onedrive_sync button:hover{background:var(--hover,rgba(127,127,127,.10))}' +
         '#__genoffice_onedrive_sync button:active{background:var(--active-bg,rgba(127,127,127,.16))}' +
         '#__genoffice_onedrive_sync .go-od-icon{display:inline-flex;width:14px;height:14px;align-items:center;justify-content:center;flex:none}' +
+        '#__genoffice_onedrive_sync .go-od-label{display:inline}' +
+        '#__genoffice_onedrive_sync.compact button{padding:2px 6px;gap:0}' +
+        '#__genoffice_onedrive_sync.compact .go-od-label{display:none}' +
         '#__genoffice_onedrive_sync .go-od-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor}' +
         '#__genoffice_onedrive_sync .go-od-spin{display:inline-block;width:11px;height:11px;border-radius:50%;' +
         'border:2px solid currentColor;border-right-color:transparent;animation:go-od-spin .9s linear infinite}' +
         '@keyframes go-od-spin{to{transform:rotate(360deg)}}' +
-        '#__genoffice_onedrive_toast{position:fixed;z-index:2147483647;max-width:340px;padding:7px 10px;border-radius:8px;' +
+        '#__genoffice_onedrive_toast{position:fixed;z-index:2147483647;max-width:min(340px,calc(100vw - 32px));padding:7px 10px;border-radius:8px;' +
         'background:rgba(24,24,27,.92);color:#fff;font-family:inherit;font-size:12px;line-height:1.45;' +
         'box-shadow:0 4px 18px rgba(0,0,0,.28);opacity:0;transform:translateY(4px);transition:opacity .16s,transform .16s;' +
         'pointer-events:none}' +
@@ -614,9 +617,11 @@
       iconEl.innerHTML = iconFor(view.kind, view.color);
       labelEl.textContent = view.label;
       labelEl.style.color = 'inherit';
+      btnEl.setAttribute('aria-label', 'OneDrive：' + view.label);
       btnEl.title =
-        (status && status.path ? status.path + '\n' : '') +
-        (view.detail || '') +
+        view.label +
+        (status && status.path ? '\n' + status.path : '') +
+        (view.detail ? '\n' + view.detail : '') +
         (status && status.sync && status.sync.finishedAt && status.sync.ok === false
           ? '\n上次同步：' + (status.sync.message || '失败')
           : '');
@@ -637,6 +642,10 @@
 
     function place() {
       if (!hostEl) return;
+      var compact = window.innerWidth < 500;
+      if (hostEl.classList.contains('compact') !== compact) {
+        hostEl.classList.toggle('compact', compact);
+      }
       var h = hostEl.offsetHeight || 26;
       var tabs = document.querySelector('.ribbon-tabs');
       if (tabs) {
@@ -652,7 +661,7 @@
               top = c.top + (c.height - h) / 2;
             }
           }
-          right = Math.max(8, Math.min(right, window.innerWidth - 130));
+          right = Math.max(8, Math.min(right, window.innerWidth - (compact ? 48 : 130)));
           hostEl.style.right = right + 'px';
           hostEl.style.top = Math.max(0, top) + 'px';
           hostEl.style.bottom = 'auto';
@@ -761,6 +770,7 @@
       iconEl = document.createElement('span');
       iconEl.className = 'go-od-icon';
       labelEl = document.createElement('span');
+      labelEl.className = 'go-od-label';
       btnEl.appendChild(iconEl);
       btnEl.appendChild(labelEl);
       hostEl.appendChild(btnEl);
