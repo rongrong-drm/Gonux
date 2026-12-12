@@ -32,6 +32,9 @@ const GENOFFICE_CONFIG_DIR =
   process.env.GENOFFICE_CONFIG_DIR || path.join(os.homedir(), '.config', 'GenOffice');
 const ONEDRIVE_BIN = process.env.ONEDRIVE_BIN || '/usr/bin/onedrive';
 const SYNC_TIMEOUT_MS = Number(process.env.GENOFFICE_ONEDRIVE_SYNC_TIMEOUT || 180000);
+const UPLOAD_ONLY = /^(1|true|yes|on)$/i.test(
+  String(process.env.GENOFFICE_ONEDRIVE_UPLOAD_ONLY || '').trim()
+);
 const TOKEN_FILE = path.join(DATA_DIR, 'token');
 const LOG_FILE = path.join(DATA_DIR, 'helper.log');
 
@@ -297,6 +300,7 @@ function probeNetwork() {
 
 let syncState = {
   running: false,
+  mode: null,
   stage: 'idle',
   startedAt: null,
   finishedAt: null,
@@ -305,9 +309,28 @@ let syncState = {
   outputTail: null,
 };
 
+function defaultSyncMode() {
+  return UPLOAD_ONLY ? 'upload-only' : 'full';
+}
+
+function normalizeSyncMode(value) {
+  return value === 'upload-only' || value === 'full' ? value : defaultSyncMode();
+}
+
+function syncArgs(mode) {
+  const args = ['--sync', '--verbose'];
+  if (mode === 'upload-only') {
+    // Fast path: push local changes only. --no-remote-delete keeps a quick
+    // upload from mirroring local deletions into the cloud.
+    args.push('--upload-only', '--no-remote-delete');
+  }
+  return args;
+}
+
 function publicSyncState() {
   return {
     running: syncState.running,
+    mode: syncState.mode,
     stage: syncState.stage,
     startedAt: syncState.startedAt,
     finishedAt: syncState.finishedAt,
@@ -369,6 +392,7 @@ function computeStatus(input) {
     resolvedFrom,
     syncDir: cfg.syncDir,
     monitor,
+    syncMode: defaultSyncMode(),
     sync: publicSyncState(),
   };
 
@@ -621,12 +645,15 @@ async function isUserServiceActive() {
 
 let syncPromise = null;
 
-async function performSync(requestedPath) {
+async function performSync(requestedPath, requestedMode) {
   if (syncPromise) return syncPromise;
   syncPromise = (async () => {
+    const mode = normalizeSyncMode(requestedMode);
+    const quick = mode === 'upload-only';
     const startedAt = new Date().toISOString();
     syncState = {
       running: true,
+      mode,
       stage: 'stopping',
       startedAt,
       finishedAt: null,
@@ -652,8 +679,10 @@ async function performSync(requestedPath) {
       }
       await new Promise((r) => setTimeout(r, 900));
 
-      setSyncStage('syncing', { message: '正在与 OneDrive 同步…' });
-      const r = await runCommand(ONEDRIVE_BIN, ['--sync', '--verbose'], SYNC_TIMEOUT_MS);
+      setSyncStage('syncing', {
+        message: quick ? '正在上传本地改动（快速模式）…' : '正在与 OneDrive 同步…',
+      });
+      const r = await runCommand(ONEDRIVE_BIN, syncArgs(mode), SYNC_TIMEOUT_MS);
       const output = `${r.stdout}\n${r.stderr}`;
       const errors = output
         .split(/\r?\n/)
@@ -661,16 +690,19 @@ async function performSync(requestedPath) {
       const ok = r.code === 0 && !r.timedOut && errors.length === 0;
       result = {
         ok,
+        mode,
         message: r.timedOut
           ? `同步超时（${Math.round(SYNC_TIMEOUT_MS / 1000)} 秒），已中止`
           : ok
-            ? '同步完成'
+            ? quick
+              ? '同步完成（快速模式，仅上传）'
+              : '同步完成'
             : `同步返回错误${r.code ? `（退出码 ${r.code}）` : ''}`,
         outputTail: tail([...errors, ...output.split(/\r?\n/).slice(-8)].join('\n')),
         durationMs: r.durationMs,
       };
     } catch (err) {
-      result = { ok: false, message: String(err), outputTail: String(err) };
+      result = { ok: false, mode, message: String(err), outputTail: String(err) };
     } finally {
       if (wasActive) {
         setSyncStage('restarting', { message: '正在恢复 OneDrive 监控服务…' });
@@ -779,7 +811,7 @@ wss.on('connection', (ws) => {
         return;
       }
       send({ type: 'sync-accepted', requestId, sync: publicSyncState() });
-      void performSync(msg.path);
+      void performSync(msg.path, msg.mode);
       return;
     }
 
@@ -805,7 +837,9 @@ setInterval(() => {
 }, 30000).unref();
 
 servers[0].listen(PORT, '127.0.0.1', () => {
-  log(`listening on ws://127.0.0.1:${PORT}/ws (pid ${process.pid})`);
+  log(
+    `listening on ws://127.0.0.1:${PORT}/ws (pid ${process.pid}, mode ${defaultSyncMode()})`
+  );
 });
 servers[1].listen(PORT, '::1', () => {
   log(`listening on ws://[::1]:${PORT}/ws`);

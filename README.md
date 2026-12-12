@@ -11,6 +11,7 @@
 - 文档 / 表格 / 幻灯片 / PDF / Markdown / HTML 窗口右上角显示状态按钮；
 - 编辑文档后立即变成「未同步」（读取应用自己的脏状态，不轮询文档内容）；
 - 点击按钮：先保存当前文档，再停止 `onedrive --monitor`、执行一次 `onedrive --sync`，最后恢复监控；
+- 可选 **`--upload-only` 快速模式**：只把本地改动上传到 OneDrive，跳过云端差异检查，适合频繁保存的小文件；默认仍是完整同步；
 - 状态含义：
   - **已同步**：磁盘文件与 OneDrive 数据库一致；
   - **未同步**（橙色）：文档里有未保存的修改，点击会先保存；
@@ -107,6 +108,12 @@ cd Gonux
 bash ./install.sh   # 如果脚本有可执行位，也可以 ./install.sh
 ```
 
+想一步安装成快速模式（仅上传），加环境变量即可，它会写进 systemd 单元：
+
+```bash
+GENOFFICE_ONEDRIVE_UPLOAD_ONLY=1 bash ./install.sh
+```
+
 `install.sh` 会：
 
 1. 把助手安装到 `~/.local/share/genoffice-onedrive/`，并安装 `ws` 依赖；
@@ -138,6 +145,34 @@ GENOFFICE_ROOT=/path/to/squashfs-root/usr/lib/GenOffice bash ./install.sh
 
 同步会暂停 OneDrive 监控约 12–18 秒（停止 3 秒 + `onedrive --sync` 约 11 秒 + 恢复监控）。期间的新改动会在监控恢复后的下一轮补上。
 
+### 快速模式（仅上传）
+
+完整同步会先检查云端差异，文档多时较慢。如果只是想把当前编辑尽快传上去，可以启用快速模式：
+
+```bash
+systemctl --user edit genoffice-onedrive-sync.service
+```
+
+```ini
+[Service]
+Environment=GENOFFICE_ONEDRIVE_UPLOAD_ONLY=1
+```
+
+```bash
+systemctl --user restart genoffice-onedrive-sync.service
+```
+
+之后按钮执行的是：
+
+```bash
+onedrive --sync --upload-only --no-remote-delete --verbose
+```
+
+- 只上传新增/修改的本地文件，不下载云端改动，因此明显更快；
+- 显式带上 `--no-remote-delete`，不会因为本地缺少某些文件而删除云端副本；
+- 按钮提示里会标明「快速模式：仅上传本地改动」，完成提示为「同步完成（快速模式，仅上传）」；
+- 想恢复完整同步，把该值改回 `0`（或不设置）并重启服务即可。
+
 ## 工作原理
 
 ```
@@ -150,6 +185,7 @@ GenOffice renderer
         ├─ 读 monitor-status.json / sync_list
         └─ 点击时：systemctl --user stop onedrive
                    onedrive --sync --verbose
+                   （快速模式：再加 --upload-only --no-remote-delete）
                    systemctl --user start --no-block onedrive
 ```
 
@@ -167,6 +203,7 @@ GenOffice renderer
 | `GENOFFICE_ROOT` | `/opt/GenOffice` | GenOffice 安装目录（仅安装/补丁时用） |
 | `GENOFFICE_ONEDRIVE_PORT` | `47823` | 本地 WebSocket 端口 |
 | `GENOFFICE_ONEDRIVE_SYNC_TIMEOUT` | `180000` | 单次同步超时（毫秒） |
+| `GENOFFICE_ONEDRIVE_UPLOAD_ONLY` | `0` | 设为 `1`/`true`/`yes`/`on` 时改用 `--upload-only` 快速模式（仅上传）；默认完整同步 |
 | `ONEDRIVE_CONFIG_DIR` | `~/.config/onedrive` | 助手读取配置/数据库的位置 |
 | `ONEDRIVE_BIN` | `/usr/bin/onedrive` | onedrive 可执行文件 |
 

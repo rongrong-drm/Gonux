@@ -553,9 +553,11 @@
       }
 
       if (busyStage === 'syncing' || syncRunning()) {
+        var runningMode =
+          (s.sync && s.sync.mode) || s.syncMode || 'full';
         return {
           kind: 'syncing',
-          label: '同步中…',
+          label: runningMode === 'upload-only' ? '上传中…' : '同步中…',
           color: '#0b66c3',
           detail: (s.sync && s.sync.message) || '正在与 OneDrive 同步…',
         };
@@ -622,6 +624,9 @@
         view.label +
         (status && status.path ? '\n' + status.path : '') +
         (view.detail ? '\n' + view.detail : '') +
+        (status && status.syncMode === 'upload-only'
+          ? '\n快速模式：仅上传本地改动（不下载云端改动）'
+          : '') +
         (status && status.sync && status.sync.finishedAt && status.sync.ok === false
           ? '\n上次同步：' + (status.sync.message || '失败')
           : '');

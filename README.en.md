@@ -11,6 +11,7 @@
 - Adds a status button to the top-right corner of Docs, Sheets, Slides, PDF, Markdown and HTML windows.
 - The button switches to **Not synced** immediately when you edit a document (it reads the app's own dirty state; it does not poll document content).
 - Clicking the button: saves the current document, stops `onedrive --monitor`, runs a single `onedrive --sync`, then restores the monitor service.
+- Optional **`--upload-only` fast mode**: uploads local changes only and skips the remote-diff check, which is handy for frequently saved small files; full sync remains the default.
 - Status meanings:
   - **Synced**: the file on disk matches the OneDrive database.
   - **Not synced** (orange): the document has unsaved changes; clicking saves first.
@@ -107,6 +108,12 @@ cd Gonux
 bash ./install.sh   # if the executable bit is set, ./install.sh also works
 ```
 
+To install with fast mode (upload only) enabled, set the variable; it is written into the systemd unit:
+
+```bash
+GENOFFICE_ONEDRIVE_UPLOAD_ONLY=1 bash ./install.sh
+```
+
 `install.sh` will:
 
 1. Install the helper into `~/.local/share/genoffice-onedrive/` and install its `ws` dependency.
@@ -138,6 +145,34 @@ Open a file under `~/OneDrive/GenOffice`; the sync button appears in the title b
 
 Syncing pauses the OneDrive monitor for about 12–18 seconds (3 seconds to stop + about 11 seconds for `onedrive --sync` + restoring the monitor). Changes made during that window are picked up by the monitor after it restarts.
 
+### Fast mode (upload only)
+
+A full sync checks for remote changes first, which can be slow with many files. If you just want the current edits pushed immediately, enable fast mode:
+
+```bash
+systemctl --user edit genoffice-onedrive-sync.service
+```
+
+```ini
+[Service]
+Environment=GENOFFICE_ONEDRIVE_UPLOAD_ONLY=1
+```
+
+```bash
+systemctl --user restart genoffice-onedrive-sync.service
+```
+
+The button then runs:
+
+```bash
+onedrive --sync --upload-only --no-remote-delete --verbose
+```
+
+- Only new/modified local files are uploaded; remote changes are not downloaded, so it is noticeably faster.
+- `--no-remote-delete` is passed explicitly so a quick upload never deletes cloud copies just because they are missing locally.
+- The button tooltip gains a fast-mode note, and the completion toast says the sync was upload-only.
+- To go back to full sync, set the value back to `0` (or unset it) and restart the service.
+
 ## How it works
 
 ```
@@ -150,6 +185,7 @@ GenOffice renderer
         ├─ reads monitor-status.json / sync_list
         └─ on click: systemctl --user stop onedrive
                      onedrive --sync --verbose
+                     (fast mode: plus --upload-only --no-remote-delete)
                      systemctl --user start --no-block onedrive
 ```
 
@@ -167,6 +203,7 @@ GenOffice renderer
 | `GENOFFICE_ROOT` | `/opt/GenOffice` | GenOffice install directory (installer/patcher only) |
 | `GENOFFICE_ONEDRIVE_PORT` | `47823` | Local WebSocket port |
 | `GENOFFICE_ONEDRIVE_SYNC_TIMEOUT` | `180000` | Single-sync timeout (milliseconds) |
+| `GENOFFICE_ONEDRIVE_UPLOAD_ONLY` | `0` | Set to `1`/`true`/`yes`/`on` to use `--upload-only` fast mode (upload only); default is full sync |
 | `ONEDRIVE_CONFIG_DIR` | `~/.config/onedrive` | Where the helper reads config/database |
 | `ONEDRIVE_BIN` | `/usr/bin/onedrive` | Path to the onedrive executable |
 

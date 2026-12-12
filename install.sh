@@ -8,6 +8,7 @@ DATA_DIR="${GENOFFICE_ONEDRIVE_DATA:-$HOME/.local/share/genoffice-onedrive}"
 UNIT_DIR="$HOME/.config/systemd/user"
 UNIT_NAME="genoffice-onedrive-sync.service"
 PORT="${GENOFFICE_ONEDRIVE_PORT:-47823}"
+UPLOAD_ONLY="${GENOFFICE_ONEDRIVE_UPLOAD_ONLY:-0}"
 
 say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m!!\033[0m %s\n' "$*" >&2; }
@@ -88,6 +89,7 @@ Type=simple
 WorkingDirectory=$DATA_DIR
 ExecStart=$NODE_BIN $DATA_DIR/server.js
 Environment=GENOFFICE_ONEDRIVE_PORT=$PORT
+Environment=GENOFFICE_ONEDRIVE_UPLOAD_ONLY=$UPLOAD_ONLY
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=yes
