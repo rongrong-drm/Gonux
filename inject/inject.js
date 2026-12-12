@@ -643,18 +643,16 @@
 
     function startSync() {
       if (syncRunning()) return;
-      if (!currentPath || (status && status.state === 'no-file')) {
-        showToast('请先保存当前文件');
-        scheduleRefresh(0);
-        return;
-      }
-      if (status && status.state === 'out-of-scope') {
+      checkDirty();
+
+      if (currentPath && status && status.state === 'out-of-scope') {
         showToast((status && status.detail) || '该文件不在 OneDrive 同步范围');
         return;
       }
 
-      checkDirty();
-      if (localDirty) {
+      // 没有识别到路径时也先尝试保存：保存 IPC 会带回真实路径；
+      // 对已经保存过的文档，保存按钮会直接原地保存，不会弹另存为。
+      if (localDirty || !currentPath) {
         busyStage = 'saving';
         busy = true;
         render();
@@ -670,7 +668,13 @@
           localDirty = false;
           busyStage = 'syncing';
           render();
-          setTimeout(sendSync, 80);
+          if (!currentPath) {
+            // 让服务端按窗口标题再解析一次路径，然后照常做一次全局同步。
+            scheduleRefresh(0);
+            setTimeout(sendSync, 350);
+          } else {
+            setTimeout(sendSync, 80);
+          }
         });
         return;
       }
