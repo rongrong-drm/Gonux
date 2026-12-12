@@ -428,6 +428,12 @@
         return;
       }
 
+      if (msg.type === 'quota') {
+        if (msg.quota) status.quota = msg.quota;
+        scheduleRefresh(0);
+        return;
+      }
+
       if (msg.type === 'sync-progress') {
         busy = true;
         if (busyStage !== 'saving') busyStage = 'syncing';
@@ -524,6 +530,11 @@
           '<svg style="color:' + color + '" '
         );
       }
+      if (kind === 'full') {
+        return cloudSvg(
+          '<path d="M12 8.7v4.1"/><circle cx="12" cy="15.8" r="1.05" fill="currentColor" stroke="none"/>'
+        ).replace('<svg ', '<svg style="color:' + color + '" ');
+      }
       if (kind === 'off') {
         return cloudSvg('<path d="M5 5l14 14" stroke-width="1.8"/>').replace(
           '<svg ',
@@ -580,6 +591,15 @@
           label: 'OneDrive 离线',
           color: '#b26a00',
           detail: '网络已连接，但暂时无法访问 OneDrive；点击仍会尝试同步',
+        };
+      }
+
+      if (state === 'quota-full') {
+        return {
+          kind: 'full',
+          label: '空间已满',
+          color: '#c62828',
+          detail: s.detail || 'OneDrive 可用空间不足，无法上传',
         };
       }
 

@@ -32,6 +32,7 @@ const GENOFFICE_CONFIG_DIR =
   process.env.GENOFFICE_CONFIG_DIR || path.join(os.homedir(), '.config', 'GenOffice');
 const ONEDRIVE_BIN = process.env.ONEDRIVE_BIN || '/usr/bin/onedrive';
 const SYNC_TIMEOUT_MS = Number(process.env.GENOFFICE_ONEDRIVE_SYNC_TIMEOUT || 180000);
+const QUOTA_CACHE_MS = 10 * 60 * 1000;
 const UPLOAD_ONLY = /^(1|true|yes|on)$/i.test(
   String(process.env.GENOFFICE_ONEDRIVE_UPLOAD_ONLY || '').trim()
 );
@@ -354,7 +355,95 @@ function formatBytes(n) {
   if (!Number.isFinite(n)) return '';
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n < 1024 * 1024 * 1024 * 1024) return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+  return `${(n / 1024 / 1024 / 1024 / 1024).toFixed(2)} TB`;
+}
+
+/* ---------- OneDrive drive quota ---------- */
+
+let quotaCache = null;
+let quotaFetchedAt = 0;
+let quotaAttemptAt = 0;
+let quotaPending = null;
+
+// `onedrive --display-quota` prints lines such as:
+//   Remaining: 123.45 GB (132560613376 bytes)
+//   State:     normal | nearing | critical | exceeded
+function parseQuotaOutput(text) {
+  if (!text || /quota information is being restricted/i.test(text)) return null;
+  const bytesOf = (name) => {
+    const m = text.match(
+      new RegExp(`^${name}:\\s*([\\d.]+)\\s*GB\\s*\\((\\d+)\\s*bytes\\)`, 'im')
+    );
+    return m ? Number(m[2]) : null;
+  };
+  const stateMatch = text.match(/^State:\s*([A-Za-z_-]+)/im);
+  const remaining = bytesOf('Remaining');
+  if (!stateMatch && remaining === null) return null;
+  return {
+    state: stateMatch ? stateMatch[1].toLowerCase() : 'unknown',
+    remaining,
+    total: bytesOf('Total'),
+    used: bytesOf('Used'),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+async function fetchQuota() {
+  if (quotaPending) return quotaPending;
+  if (syncState.running) return null;
+  quotaAttemptAt = Date.now();
+  quotaPending = (async () => {
+    const r = await runCommand(ONEDRIVE_BIN, ['--display-quota'], 20000);
+    const text = `${r.stdout}\n${r.stderr}`;
+    if (r.code !== 0 && !/quota information/i.test(text)) {
+      log(
+        'quota query failed:',
+        r.timedOut ? 'timeout' : `exit ${r.code}`,
+        tail(text, 300)
+      );
+      return null;
+    }
+    const quota = parseQuotaOutput(text);
+    if (quota) {
+      quotaCache = quota;
+      quotaFetchedAt = Date.now();
+      broadcast({ type: 'quota', quota: publicQuota() });
+    }
+    return quota;
+  })()
+    .catch((err) => {
+      log('quota query error:', String(err));
+      return null;
+    })
+    .finally(() => {
+      quotaPending = null;
+    });
+  return quotaPending;
+}
+
+function refreshQuotaIfStale() {
+  if (syncState.running || quotaPending) return;
+  const now = Date.now();
+  if (quotaCache && now - quotaFetchedAt < QUOTA_CACHE_MS) return;
+  if (now - quotaAttemptAt < 60000) return;
+  quotaAttemptAt = now;
+  void fetchQuota();
+}
+
+function publicQuota() {
+  if (!quotaCache) return null;
+  return {
+    state: quotaCache.state,
+    remaining: quotaCache.remaining,
+    remainingLabel: quotaCache.remaining === null ? '' : formatBytes(quotaCache.remaining),
+    total: quotaCache.total,
+    totalLabel: quotaCache.total === null ? '' : formatBytes(quotaCache.total),
+    used: quotaCache.used,
+    usedLabel: quotaCache.used === null ? '' : formatBytes(quotaCache.used),
+    updatedAt: quotaCache.updatedAt,
+  };
 }
 
 function resolveByDocumentName(name) {
@@ -393,6 +482,7 @@ function computeStatus(input) {
     syncDir: cfg.syncDir,
     monitor,
     syncMode: defaultSyncMode(),
+    quota: publicQuota(),
     sync: publicSyncState(),
   };
 
@@ -466,6 +556,36 @@ function computeStatus(input) {
       local: { size: stat.size, mtime: new Date(stat.mtimeMs).toISOString() },
       offline: monitor ? !monitor.reachable : false,
     };
+  }
+
+  if (quotaCache) {
+    const remaining = quotaCache.remaining;
+    const exhausted =
+      quotaCache.state === 'exceeded' || (Number.isFinite(remaining) && remaining <= 0);
+    const tooLarge =
+      Number.isFinite(remaining) && remaining > 0 && remaining < stat.size;
+    if (exhausted || tooLarge) {
+      const detail = exhausted
+        ? `OneDrive 可用空间已用尽${
+            Number.isFinite(quotaCache.used) && Number.isFinite(quotaCache.total)
+              ? `（已用 ${formatBytes(quotaCache.used)} / 共 ${formatBytes(quotaCache.total)}）`
+              : ''
+          }`
+        : `可用空间不足：剩余 ${formatBytes(remaining)}，当前文件 ${formatBytes(stat.size)}`;
+      return {
+        ...base,
+        state: 'quota-full',
+        title: '空间已满',
+        detail,
+        relativePath,
+        local: {
+          size: stat.size,
+          sizeLabel: formatBytes(stat.size),
+          mtime: new Date(stat.mtimeMs).toISOString(),
+        },
+        offline: monitor ? !monitor.reachable : false,
+      };
+    }
   }
 
   const rows = readItemsSnapshot();
@@ -687,17 +807,24 @@ async function performSync(requestedPath, requestedMode) {
       const errors = output
         .split(/\r?\n/)
         .filter((line) => /(^|\s)(ERROR|FATAL):/.test(line) || /Cannot connect/i.test(line));
+      const quotaHit =
+        /(quota|insufficient storage|out of space|storage limit|not enough space|\b507\b)/i.test(
+          output
+        );
       const ok = r.code === 0 && !r.timedOut && errors.length === 0;
       result = {
         ok,
         mode,
+        quotaFull: quotaHit,
         message: r.timedOut
           ? `同步超时（${Math.round(SYNC_TIMEOUT_MS / 1000)} 秒），已中止`
           : ok
             ? quick
               ? '同步完成（快速模式，仅上传）'
               : '同步完成'
-            : `同步返回错误${r.code ? `（退出码 ${r.code}）` : ''}`,
+            : quotaHit
+              ? 'OneDrive 可用空间不足，同步失败'
+              : `同步返回错误${r.code ? `（退出码 ${r.code}）` : ''}`,
         outputTail: tail([...errors, ...output.split(/\r?\n/).slice(-8)].join('\n')),
         durationMs: r.durationMs,
       };
@@ -726,6 +853,9 @@ async function performSync(requestedPath, requestedMode) {
     };
     broadcast({ type: 'sync-done', sync: publicSyncState(), result });
     syncPromise = null;
+    quotaFetchedAt = 0;
+    quotaAttemptAt = 0;
+    refreshQuotaIfStale();
     return result;
   })();
   return syncPromise;
@@ -795,6 +925,7 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'status') {
       try {
+        refreshQuotaIfStale();
         const networkOnline = await probeNetwork();
         const status = computeStatus({ path: msg.path, name: msg.name });
         status.networkOnline = networkOnline;
@@ -845,6 +976,9 @@ servers[1].listen(PORT, '::1', () => {
   log(`listening on ws://[::1]:${PORT}/ws`);
 });
 servers[1].on('error', (err) => log('ipv6 listen skipped:', String(err && err.message)));
+
+void fetchQuota();
+setInterval(refreshQuotaIfStale, 60000).unref();
 
 process.on('SIGTERM', () => {
   for (const server of servers) server.close();
