@@ -50,9 +50,13 @@ BLOCK_FILE="$(mktemp /tmp/genoffice-onedrive-block.XXXXXX)"
 trap 'rm -f "$BLOCK_FILE"' EXIT
 if [ "$MODE" = "add" ]; then
   python3 - "$ROOT/inject/inject.js" "$BLOCK_FILE" "$PORT" "$TOKEN" <<'PY'
+import os
 import sys
 src, dst, port, token = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 text = open(src, encoding='utf-8').read()
+i18n_path = os.path.join(os.path.dirname(src), 'i18n.js')
+i18n = open(i18n_path, encoding='utf-8').read().strip()
+text = text.replace('__I18N_OBJECT__', i18n)
 text = text.replace('__PORT__', str(int(port))).replace('__TOKEN__', token)
 open(dst, 'w', encoding='utf-8').write(text)
 PY

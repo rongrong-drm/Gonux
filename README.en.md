@@ -22,6 +22,7 @@
   - **OneDrive offline**: shown when the network is up but OneDrive is temporarily unreachable (orange).
   - **Storage full** (red): the OneDrive quota is exhausted, or there is not enough space for the current file; syncing will fail until files are removed or the quota is increased.
 - Below a 500 px window width it collapses to an icon-only button; hovering still shows the full status.
+- UI text follows GenOffice's language setting, covering all 23 UI languages GenOffice supports and updating immediately when the language changes.
 - While working it shows **Saving… / Syncing…**, then a result toast and a refreshed status.
 
 ## Requirements
@@ -174,6 +175,18 @@ onedrive --sync --upload-only --no-remote-delete --verbose
 - The button tooltip gains a fast-mode note, and the completion toast says the sync was upload-only.
 - To go back to full sync, set the value back to `0` (or unset it) and restart the service.
 
+## Languages
+
+The button, statuses, details and toasts are fully localized for all 23 GenOffice UI languages:
+
+> English, 简体中文, 日本語, 한국어, Français, Deutsch, Español, ไทย, Bahasa Indonesia, Русский, العربية, Português, Italiano, Polski, Čeština, Nederlands, Bahasa Melayu, עברית, हिन्दी, 繁體中文, Tiếng Việt, Türkçe, Magyar
+
+- The current language is read through `app:get-language` at startup.
+- Gonux listens for `app:language-changed`; switching the language in GenOffice updates every open document window immediately, with no restart.
+- Arabic and Hebrew automatically use a right-to-left (RTL) layout.
+- If the language setting cannot be read, Gonux falls back to the system language, then to English.
+- The translations live in `inject/i18n.js` and are inlined into the preload when the patch is applied.
+
 ## How it works
 
 ```
@@ -249,7 +262,9 @@ Gonux/
 ├── install.sh                 # one-shot installer (service + patch)
 ├── uninstall.sh               # uninstaller
 ├── patch-genoffice.sh         # apply/remove the preload patch only
-├── inject/inject.js           # button code injected into preloads (with __PORT__/__TOKEN__ placeholders)
+├── inject/
+│   ├── inject.js              # button code injected into preloads (with __PORT__/__TOKEN__/__I18N_OBJECT__ placeholders)
+│   └── i18n.js                # strings for the 23 GenOffice UI languages
 ├── server/
 │   ├── server.js              # local WebSocket helper
 │   ├── package.json

@@ -53,6 +53,121 @@
     var toastTimer = null;
     var placementTimer = null;
 
+    /* ---------- i18n ---------- */
+
+    // Replaced at patch time with the contents of inject/i18n.js.
+    var I18N = __I18N_OBJECT__;
+    var I18N_LANGS = [
+      'zh', 'en', 'ja', 'ko', 'fr', 'de', 'es', 'th', 'id', 'ru', 'ar', 'pt',
+      'it', 'pl', 'cs', 'nl', 'ms', 'he', 'hi', 'zh-TW', 'vi', 'tr', 'hu'
+    ];
+    var RTL_LANGS = { ar: true, he: true };
+    var lang = 'en';
+
+    function normalizeLang(raw) {
+      var value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+      if (!value) return 'en';
+      if (/^zh[-_](tw|hk|mo|hant)/.test(value)) return 'zh-TW';
+      for (var i = 0; i < I18N_LANGS.length; i += 1) {
+        var code = I18N_LANGS[i];
+        if (code === 'en' || code === 'zh-TW') continue;
+        if (value === code || value.indexOf(code + '-') === 0 || value.indexOf(code + '_') === 0) {
+          return code;
+        }
+      }
+      if (/^in\b/.test(value) || /^in[-_]/.test(value)) return 'id';
+      if (/^iw\b/.test(value) || /^iw[-_]/.test(value)) return 'he';
+      return 'en';
+    }
+
+    function isRtl() {
+      return RTL_LANGS[lang] === true;
+    }
+
+    function t(key, params) {
+      var dict = I18N[lang] || I18N.en;
+      var text = dict && dict[key];
+      if (text === undefined || text === null) {
+        text = (I18N.en && I18N.en[key]) || key;
+      }
+      if (!params) return text;
+      return String(text).replace(/\{(\w+)\}/g, function (match, name) {
+        return Object.prototype.hasOwnProperty.call(params, name) && params[name] != null
+          ? String(params[name])
+          : match;
+      });
+    }
+
+    function formatDate(value) {
+      if (!value) return '';
+      var date = new Date(value);
+      if (isNaN(date.getTime())) return String(value);
+      try {
+        return new Intl.DateTimeFormat(lang, {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        }).format(date);
+      } catch (err) {
+        return String(value);
+      }
+    }
+
+    function joinList(items) {
+      if (!items || !items.length) return '';
+      try {
+        return new Intl.ListFormat(lang, { style: 'short', type: 'unit' }).format(items);
+      } catch (err) {
+        return items.join(', ');
+      }
+    }
+
+    function applyDirection() {
+      var dir = isRtl() ? 'rtl' : 'ltr';
+      if (hostEl) {
+        hostEl.lang = lang;
+        hostEl.dir = dir;
+      }
+      if (toastEl) {
+        toastEl.lang = lang;
+        toastEl.dir = dir;
+      }
+    }
+
+    function setLanguage(next) {
+      var normalized = normalizeLang(next);
+      if (normalized === lang) return;
+      lang = normalized;
+      applyDirection();
+      render();
+      place();
+    }
+
+    function initLanguage() {
+      try {
+        var navLang = '';
+        try {
+          navLang = navigator.language || '';
+        } catch (err) {
+          navLang = '';
+        }
+        lang = normalizeLang(navLang);
+        var pending = ipcRenderer.invoke('app:get-language');
+        if (pending && typeof pending.then === 'function') {
+          pending.then(
+            function (value) {
+              setLanguage(value);
+            },
+            function () {}
+          );
+        }
+        ipcRenderer.on('app:language-changed', function (_event, value) {
+          setLanguage(value);
+        });
+      } catch (err) {
+        /* keep the navigator-derived language */
+      }
+    }
+
     /* ---------- file-path tracking ---------- */
 
     function isFilePath(value) {
@@ -125,7 +240,7 @@
       if (result && typeof result === 'object') {
         if (result.ok === false || result.error) {
           ok = false;
-          error = typeof result.error === 'string' ? result.error : '保存失败';
+          error = typeof result.error === 'string' ? result.error : t('saveFailed');
         }
         if (ok) {
           var found = [];
@@ -217,7 +332,7 @@
           if (current && current.disabled) {
             finish({ ok: true, fallback: true });
           } else {
-            finish({ ok: false, error: '保存超时（没有收到保存完成信号）' });
+            finish({ ok: false, error: t('saveTimeout') });
           }
         }, 12000);
       });
@@ -449,11 +564,15 @@
         if (msg.sync) status.sync = msg.sync;
         scheduleRefresh(250);
         setTimeout(checkDirty, 250);
-        if (!msg.result || !msg.result.ok) {
-          showToast((msg.result && msg.result.message) || '同步失败');
+        var toastText = '';
+        if (msg.result && msg.result.code) {
+          toastText = t(msg.result.code, msg.result.params || {});
+        } else if (msg.result && msg.result.message) {
+          toastText = msg.result.message;
         } else {
-          showToast('同步完成');
+          toastText = msg.result && msg.result.ok ? t('syncDone') : t('failed');
         }
+        showToast(toastText);
         return;
       }
 
@@ -462,7 +581,7 @@
         if (busyStage !== 'saving') busyStage = 'syncing';
         if (msg.sync) status.sync = msg.sync;
         render();
-        showToast('另一个窗口正在同步…');
+        showToast(t('busyOtherWindow'));
         return;
       }
     }
@@ -485,7 +604,7 @@
         '#__genoffice_onedrive_sync button:hover{background:var(--hover,rgba(127,127,127,.10))}' +
         '#__genoffice_onedrive_sync button:active{background:var(--active-bg,rgba(127,127,127,.16))}' +
         '#__genoffice_onedrive_sync .go-od-icon{display:inline-flex;width:14px;height:14px;align-items:center;justify-content:center;flex:none}' +
-        '#__genoffice_onedrive_sync .go-od-label{display:inline}' +
+        '#__genoffice_onedrive_sync .go-od-label{display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}' +
         '#__genoffice_onedrive_sync.compact button{padding:2px 6px;gap:0}' +
         '#__genoffice_onedrive_sync.compact .go-od-label{display:none}' +
         '#__genoffice_onedrive_sync .go-od-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor}' +
@@ -548,87 +667,156 @@
       return Boolean(busyStage) || busy || Boolean(status && status.sync && status.sync.running);
     }
 
+    function detailFor(s) {
+      if (!s) return '';
+      if (s.detailKey === 'pendingReasons') {
+        var reasons = (s.detailParams && s.detailParams.reasons) || [];
+        var parts = [];
+        for (var i = 0; i < reasons.length; i += 1) {
+          var reason = reasons[i];
+          if (!reason || !reason.key) continue;
+          var reasonParams = reason.params || {};
+          if (reason.key === 'reasonSyncStatus' && !reasonParams.status) {
+            reasonParams = { status: t('reasonUnknownStatus') };
+          }
+          parts.push(t(reason.key, reasonParams));
+        }
+        return joinList(parts);
+      }
+      if (s.detailKey === 'syncListOnly') {
+        var patterns = (s.detailParams && s.detailParams.patterns) || '';
+        return t('syncListOnly', { patterns: patterns || t('notSet') });
+      }
+      if (s.detailKey === 'lastSyncAt') {
+        var at = s.detailParams && s.detailParams.at;
+        return t('lastSyncAt', { at: formatDate(at) });
+      }
+      if (s.detailKey) return t(s.detailKey, s.detailParams || {});
+      return s.detail || '';
+    }
+
+    function syncMessage(sync) {
+      if (!sync) return '';
+      if (sync.code) return t(sync.code, sync.params || {});
+      return sync.message || '';
+    }
+
     function getView() {
       var s = status || {};
       var state = s.state || 'no-file';
       var offline = Boolean(s.offline);
-      var view = { kind: 'idle', label: 'OneDrive', color: '#8a8f98', detail: s.detail || '' };
+      var view = {
+        kind: 'idle',
+        label: t('oneDrive'),
+        color: '#8a8f98',
+        detail: detailFor(s),
+      };
 
       if (busyStage === 'saving') {
         return {
           kind: 'syncing',
-          label: '保存中…',
+          label: t('saving'),
           color: '#0b66c3',
-          detail: '正在保存当前文档，随后立即同步',
+          detail: t('savingDetail'),
         };
       }
 
       if (busyStage === 'syncing' || syncRunning()) {
-        var runningMode =
-          (s.sync && s.sync.mode) || s.syncMode || 'full';
+        var runningMode = (s.sync && s.sync.mode) || s.syncMode || 'full';
+        var quick = runningMode === 'upload-only';
         return {
           kind: 'syncing',
-          label: runningMode === 'upload-only' ? '上传中…' : '同步中…',
+          label: quick ? t('uploading') : t('syncing'),
           color: '#0b66c3',
-          detail: (s.sync && s.sync.message) || '正在与 OneDrive 同步…',
+          detail: syncMessage(s.sync) || t(quick ? 'uploadingDetail' : 'syncingDetail'),
         };
       }
 
       if (!networkOnline) {
         return {
           kind: 'off',
-          label: '无网络',
+          label: t('noNetwork'),
           color: '#8a8f98',
-          detail: localDirty
-            ? '当前无法连接网络；文档有未保存修改，点击会先保存到本地'
-            : '当前无法连接网络，恢复后会自动刷新',
+          detail: localDirty ? t('noNetworkDirty') : t('noNetworkIdle'),
         };
       }
 
       if (offline) {
         return {
           kind: 'pending',
-          label: 'OneDrive 离线',
+          label: t('offline'),
           color: '#b26a00',
-          detail: '网络已连接，但暂时无法访问 OneDrive；点击仍会尝试同步',
+          detail: t('offlineDetail'),
         };
       }
 
       if (state === 'quota-full') {
         return {
           kind: 'full',
-          label: '空间已满',
+          label: t('storageFull'),
           color: '#c62828',
-          detail: s.detail || 'OneDrive 可用空间不足，无法上传',
+          detail: detailFor(s) || t('storageFullDetail'),
         };
       }
 
       if (localDirty) {
         return {
           kind: 'pending',
-          label: '未同步',
+          label: t('notSynced'),
           color: '#b26a00',
-          detail: '文档有未保存的修改，点击按钮会先保存再同步',
+          detail: t('dirtyDetail'),
         };
       }
 
       if (state === 'synced') {
-        view = { kind: 'synced', label: '已同步', color: '#17803d', detail: s.detail || '本地与 OneDrive 一致' };
+        view = {
+          kind: 'synced',
+          label: t('synced'),
+          color: '#17803d',
+          detail: detailFor(s) || t('syncedDetail'),
+        };
       } else if (state === 'pending') {
-        view = { kind: 'pending', label: '待同步', color: '#b26a00', detail: s.detail || '有本地改动尚未上传' };
+        view = {
+          kind: 'pending',
+          label: t('pending'),
+          color: '#b26a00',
+          detail: detailFor(s) || t('pendingDetail'),
+        };
       } else if (state === 'out-of-scope') {
-        view = { kind: 'out', label: '未同步', color: '#8a8f98', detail: s.detail || '该文件不在 OneDrive 同步范围' };
+        view = {
+          kind: 'out',
+          label: t('notSynced'),
+          color: '#8a8f98',
+          detail: detailFor(s) || t('outOfScopeDetail'),
+        };
       } else if (state === 'no-file') {
-        view = { kind: 'idle', label: '未保存', color: '#8a8f98', detail: s.detail || '当前文档还没有保存' };
+        view = {
+          kind: 'idle',
+          label: t(s.titleKey || 'unsaved'),
+          color: '#8a8f98',
+          detail: detailFor(s) || t('unsavedDetail'),
+        };
       } else if (state === 'unknown') {
-        view = { kind: 'out', label: '状态未知', color: '#8a8f98', detail: s.detail || '暂时无法读取同步状态' };
+        view = {
+          kind: 'out',
+          label: t('unknown'),
+          color: '#8a8f98',
+          detail: detailFor(s) || t('unknownDetail'),
+        };
+      } else if (state === 'not-synced') {
+        view = {
+          kind: 'out',
+          label: t(s.titleKey || 'notSynced'),
+          color: '#8a8f98',
+          detail: detailFor(s) || '',
+        };
       }
 
       if (!wsOpen) {
         view.kind = 'out';
-        view.label = '同步服务未运行';
+        view.label = t('serviceDown');
         view.color = '#8a8f98';
-        view.detail = '后台助手没有连接，请检查 genoffice-onedrive-sync.service';
+        view.detail = t('serviceDownDetail');
       }
       return view;
     }
@@ -639,16 +827,19 @@
       iconEl.innerHTML = iconFor(view.kind, view.color);
       labelEl.textContent = view.label;
       labelEl.style.color = 'inherit';
-      btnEl.setAttribute('aria-label', 'OneDrive：' + view.label);
+      btnEl.setAttribute('aria-label', t('ariaLabel', { status: view.label }));
       btnEl.title =
         view.label +
         (status && status.path ? '\n' + status.path : '') +
         (view.detail ? '\n' + view.detail : '') +
         (status && status.syncMode === 'upload-only'
-          ? '\n快速模式：仅上传本地改动（不下载云端改动）'
+          ? '\n' + t('quickModeNote')
           : '') +
         (status && status.sync && status.sync.finishedAt && status.sync.ok === false
-          ? '\n上次同步：' + (status.sync.message || '失败')
+          ? '\n' +
+            t('lastSyncLabel', {
+              message: syncMessage(status.sync) || t('failed'),
+            })
           : '');
       btnEl.style.cursor = syncRunning() ? 'progress' : 'pointer';
       btnEl.style.opacity = syncRunning() ? '0.92' : '1';
@@ -729,20 +920,20 @@
             busyStage = null;
             render();
             if (res.ok) {
-              showToast('已保存到本地，网络恢复后再同步');
+              showToast(t('savedOffline'));
             } else {
-              showToast(res.error || '保存失败');
+              showToast(res.error || t('saveFailed'));
             }
             setTimeout(checkDirty, 0);
           });
         } else {
-          showToast('当前没有网络连接，无法同步');
+          showToast(t('noNetworkCannotSync'));
         }
         return;
       }
 
       if (currentPath && status && status.state === 'out-of-scope') {
-        showToast((status && status.detail) || '该文件不在 OneDrive 同步范围');
+        showToast(detailFor(status) || t('outOfScopeDetail'));
         return;
       }
 
@@ -757,7 +948,7 @@
             busy = false;
             busyStage = null;
             render();
-            showToast(res.error || '保存失败，已取消同步');
+            showToast(res.error || t('saveCancelled'));
             setTimeout(checkDirty, 0);
             return;
           }
@@ -791,7 +982,7 @@
 
       btnEl = document.createElement('button');
       btnEl.type = 'button';
-      btnEl.setAttribute('aria-label', 'OneDrive 手动同步');
+      btnEl.setAttribute('aria-label', t('manualSync'));
       iconEl = document.createElement('span');
       iconEl.className = 'go-od-icon';
       labelEl = document.createElement('span');
@@ -811,6 +1002,7 @@
 
       document.body.appendChild(hostEl);
       document.body.appendChild(toastEl);
+      applyDirection();
       place();
       checkDirty();
       render();
@@ -879,6 +1071,8 @@
         refreshStatus();
       }, 15000);
     }
+
+    initLanguage();
 
     if (document.body) {
       initUI();

@@ -302,6 +302,8 @@ function probeNetwork() {
 let syncState = {
   running: false,
   mode: null,
+  code: null,
+  params: null,
   stage: 'idle',
   startedAt: null,
   finishedAt: null,
@@ -332,6 +334,8 @@ function publicSyncState() {
   return {
     running: syncState.running,
     mode: syncState.mode,
+    code: syncState.code,
+    params: syncState.params,
     stage: syncState.stage,
     startedAt: syncState.startedAt,
     finishedAt: syncState.finishedAt,
@@ -490,6 +494,8 @@ function computeStatus(input) {
     return {
       ...base,
       state: 'no-file',
+      titleKey: 'untitled',
+      detailKey: 'noSavedFile',
       title: '未识别文件',
       detail: '当前窗口还没有保存过的文件',
       offline: monitor ? !monitor.reachable : false,
@@ -503,6 +509,8 @@ function computeStatus(input) {
     return {
       ...base,
       state: 'no-file',
+      titleKey: 'fileMissing',
+      detailKey: 'fileMovedDeleted',
       title: '文件不存在',
       detail: '文件可能已被移动或删除',
       offline: monitor ? !monitor.reachable : false,
@@ -512,6 +520,7 @@ function computeStatus(input) {
     return {
       ...base,
       state: 'not-synced',
+      titleKey: 'notRegularFile',
       title: '不是普通文件',
       detail: filePath,
       offline: monitor ? !monitor.reachable : false,
@@ -536,6 +545,8 @@ function computeStatus(input) {
     return {
       ...base,
       state: 'out-of-scope',
+      detailKey: 'outsideSyncDir',
+      detailParams: { syncDir: cfg.syncDir },
       title: '不在 OneDrive 目录',
       detail: `同步目录是 ${cfg.syncDir}`,
       relativePath: null,
@@ -550,6 +561,8 @@ function computeStatus(input) {
     return {
       ...base,
       state: 'out-of-scope',
+      detailKey: 'syncListOnly',
+      detailParams: { patterns: patterns.join(', ') },
       title: '不在同步范围',
       detail: `sync_list 只同步：${patterns.join('、') || '（未设置）'}`,
       relativePath,
@@ -560,6 +573,8 @@ function computeStatus(input) {
 
   if (quotaCache) {
     const remaining = quotaCache.remaining;
+    const hasUsage =
+      Number.isFinite(quotaCache.used) && Number.isFinite(quotaCache.total);
     const exhausted =
       quotaCache.state === 'exceeded' || (Number.isFinite(remaining) && remaining <= 0);
     const tooLarge =
@@ -567,7 +582,7 @@ function computeStatus(input) {
     if (exhausted || tooLarge) {
       const detail = exhausted
         ? `OneDrive 可用空间已用尽${
-            Number.isFinite(quotaCache.used) && Number.isFinite(quotaCache.total)
+            hasUsage
               ? `（已用 ${formatBytes(quotaCache.used)} / 共 ${formatBytes(quotaCache.total)}）`
               : ''
           }`
@@ -575,6 +590,17 @@ function computeStatus(input) {
       return {
         ...base,
         state: 'quota-full',
+        titleKey: 'storageFull',
+        detailKey: exhausted
+          ? hasUsage
+            ? 'quotaExhausted'
+            : 'quotaExhaustedNoUsage'
+          : 'quotaTooLarge',
+        detailParams: exhausted
+          ? hasUsage
+            ? { used: formatBytes(quotaCache.used), total: formatBytes(quotaCache.total) }
+            : {}
+          : { remaining: formatBytes(remaining), size: formatBytes(stat.size) },
         title: '空间已满',
         detail,
         relativePath,
@@ -593,6 +619,7 @@ function computeStatus(input) {
     return {
       ...base,
       state: 'unknown',
+      detailKey: 'dbUnreadableDetail',
       title: '无法读取同步数据库',
       detail: 'OneDrive 客户端的 items.sqlite3 暂时不可读',
       relativePath,
@@ -612,6 +639,7 @@ function computeStatus(input) {
     return {
       ...base,
       state: 'pending',
+      detailKey: 'notInDb',
       title: '尚未上传',
       detail: '本地文件还不在 OneDrive 的同步数据库里',
       relativePath,
@@ -627,11 +655,16 @@ function computeStatus(input) {
 
   const synced = remote.syncStatus === 'Y' && sizeMatches && mtimeMatches;
   if (synced) {
+    const lastSyncAt = monitor && monitor.lastSuccessAt;
     return {
       ...base,
       state: 'synced',
+      detailKey: lastSyncAt ? 'lastSyncAt' : 'syncedDetail',
+      detailParams: lastSyncAt ? { at: lastSyncAt } : {},
       title: '已同步',
-      detail: monitor && monitor.lastSuccessAt ? `OneDrive 最近一次同步：${monitor.lastSuccessAt}` : '本地与 OneDrive 一致',
+      detail: lastSyncAt
+        ? `OneDrive 最近一次同步：${lastSyncAt}`
+        : '本地与 OneDrive 一致',
       relativePath,
       local: {
         size: stat.size,
@@ -649,12 +682,35 @@ function computeStatus(input) {
   }
 
   const reasons = [];
-  if (remote.syncStatus !== 'Y') reasons.push(`同步状态 ${remote.syncStatus || '未知'}`);
-  if (!sizeMatches) reasons.push(`大小 ${formatBytes(stat.size)} → ${formatBytes(Number(remote.size))}`);
-  if (!mtimeMatches) reasons.push('修改时间不一致');
+  const detailReasons = [];
+  if (remote.syncStatus !== 'Y') {
+    reasons.push(`同步状态 ${remote.syncStatus || '未知'}`);
+    detailReasons.push({
+      key: 'reasonSyncStatus',
+      params: { status: remote.syncStatus || null },
+    });
+  }
+  if (!sizeMatches) {
+    reasons.push(
+      `大小 ${formatBytes(stat.size)} → ${formatBytes(Number(remote.size))}`
+    );
+    detailReasons.push({
+      key: 'reasonSize',
+      params: {
+        local: formatBytes(stat.size),
+        remote: formatBytes(Number(remote.size)),
+      },
+    });
+  }
+  if (!mtimeMatches) {
+    reasons.push('修改时间不一致');
+    detailReasons.push({ key: 'reasonMtime' });
+  }
   return {
     ...base,
     state: 'pending',
+    detailKey: 'pendingReasons',
+    detailParams: { reasons: detailReasons },
     title: '有本地改动待同步',
     detail: reasons.join('；'),
     relativePath,
@@ -755,6 +811,8 @@ function broadcast(message) {
 
 function setSyncStage(stage, extra) {
   syncState.stage = stage;
+  if (extra && extra.code) syncState.code = extra.code;
+  if (extra && extra.params) syncState.params = extra.params;
   broadcast({ type: 'sync-progress', sync: publicSyncState(), ...extra });
 }
 
@@ -774,6 +832,8 @@ async function performSync(requestedPath, requestedMode) {
     syncState = {
       running: true,
       mode,
+      code: 'stoppingMonitor',
+      params: null,
       stage: 'stopping',
       startedAt,
       finishedAt: null,
@@ -800,6 +860,7 @@ async function performSync(requestedPath, requestedMode) {
       await new Promise((r) => setTimeout(r, 900));
 
       setSyncStage('syncing', {
+        code: quick ? 'uploadingDetail' : 'syncingDetail',
         message: quick ? '正在上传本地改动（快速模式）…' : '正在与 OneDrive 同步…',
       });
       const r = await runCommand(ONEDRIVE_BIN, syncArgs(mode), SYNC_TIMEOUT_MS);
@@ -812,10 +873,28 @@ async function performSync(requestedPath, requestedMode) {
           output
         );
       const ok = r.code === 0 && !r.timedOut && errors.length === 0;
+      const resultCode = r.timedOut
+        ? 'syncTimeout'
+        : ok
+          ? quick
+            ? 'syncDoneQuick'
+            : 'syncDone'
+          : quotaHit
+            ? 'quotaInsufficient'
+            : r.code
+              ? 'syncError'
+              : 'syncErrorNoCode';
       result = {
         ok,
         mode,
         quotaFull: quotaHit,
+        code: resultCode,
+        params:
+          resultCode === 'syncTimeout'
+            ? { seconds: Math.round(SYNC_TIMEOUT_MS / 1000) }
+            : resultCode === 'syncError'
+              ? { code: r.code }
+              : null,
         message: r.timedOut
           ? `同步超时（${Math.round(SYNC_TIMEOUT_MS / 1000)} 秒），已中止`
           : ok
@@ -829,10 +908,20 @@ async function performSync(requestedPath, requestedMode) {
         durationMs: r.durationMs,
       };
     } catch (err) {
-      result = { ok: false, mode, message: String(err), outputTail: String(err) };
+      result = {
+        ok: false,
+        mode,
+        code: 'syncErrorNoCode',
+        params: null,
+        message: String(err),
+        outputTail: String(err),
+      };
     } finally {
       if (wasActive) {
-        setSyncStage('restarting', { message: '正在恢复 OneDrive 监控服务…' });
+        setSyncStage('restarting', {
+          code: 'restoringMonitor',
+          message: '正在恢复 OneDrive 监控服务…',
+        });
         const start = await runCommand(
           'systemctl',
           ['--user', 'start', '--no-block', 'onedrive.service'],
@@ -845,6 +934,8 @@ async function performSync(requestedPath, requestedMode) {
     syncState = {
       ...syncState,
       running: false,
+      code: result.code || null,
+      params: result.params || null,
       stage: 'idle',
       finishedAt: new Date().toISOString(),
       ok: result.ok,

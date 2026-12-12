@@ -22,6 +22,7 @@
   - **OneDrive 离线**：网络已连接但暂时访问不到 OneDrive 时显示（橙色）；
   - **空间已满**（红色）：OneDrive 配额已用尽，或剩余空间不足以容纳当前文件；此时同步会失败，需要清理文件或扩容；
 - 窗口宽度小于 500px 时自动切换为纯图标模式，只显示云朵图标，悬停时显示完整状态；
+- 界面文案跟随 GenOffice 的语言设置，支持其全部 23 种 UI 语言，切换语言后立即生效；
 - 同步期间显示「保存中… / 同步中…」，完成后提示结果并自动刷新。
 
 ## 系统要求
@@ -174,6 +175,18 @@ onedrive --sync --upload-only --no-remote-delete --verbose
 - 按钮提示里会标明「快速模式：仅上传本地改动」，完成提示为「同步完成（快速模式，仅上传）」；
 - 想恢复完整同步，把该值改回 `0`（或不设置）并重启服务即可。
 
+## 语言
+
+按钮、状态、详情和提示全部本地化，支持 GenOffice 的全部 23 种界面语言：
+
+> English、简体中文、日本語、한국어、Français、Deutsch、Español、ไทย、Bahasa Indonesia、Русский、العربية、Português、Italiano、Polski、Čeština、Nederlands、Bahasa Melayu、עברית、हिन्दी、繁體中文、Tiếng Việt、Türkçe、Magyar
+
+- 启动时通过 `app:get-language` 读取 GenOffice 当前语言；
+- 监听 `app:language-changed`，在设置里切换语言后所有已打开的文档窗口会立即更新，无需重启 GenOffice；
+- 阿拉伯语、希伯来语会自动使用从右到左（RTL）布局；
+- 无法读取语言设置时回退到系统语言；系统语言不在支持列表时回退到 English；
+- 翻译文案位于 `inject/i18n.js`，打补丁时会内联进 preload。
+
 ## 工作原理
 
 ```
@@ -245,7 +258,9 @@ Gonux/
 ├── install.sh                 # 一键安装（服务 + 补丁）
 ├── uninstall.sh               # 卸载
 ├── patch-genoffice.sh         # 仅打/还原 preload 补丁
-├── inject/inject.js           # 注入到 preload 的按钮代码（含 __PORT__/__TOKEN__ 占位符）
+├── inject/
+│   ├── inject.js              # 注入到 preload 的按钮代码（含 __PORT__/__TOKEN__/__I18N_OBJECT__ 占位符）
+│   └── i18n.js                # 23 种 GenOffice UI 语言的文案
 ├── server/
 │   ├── server.js              # 本地 WebSocket 助手
 │   ├── package.json
