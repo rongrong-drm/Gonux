@@ -1,0 +1,20 @@
+# 本地生成 / 运行时文件
+node_modules/
+token
+*.log
+
+# 打补丁时生成的备份
+*.genoffice-onedrive-sync.orig
+*.tmp.*
+*.cjs
+
+# 编辑器 / 系统
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# 本地测试
+/tmp/
+/test-output/

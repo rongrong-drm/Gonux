@@ -1,0 +1,13 @@
+{
+  "name": "genoffice-onedrive-sync-helper",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local helper service for the GenOffice OneDrive sync button",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

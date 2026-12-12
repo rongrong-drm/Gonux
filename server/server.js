@@ -1,0 +1,776 @@
+#!/usr/bin/env node
+'use strict';
+
+/*
+ * GenOffice ⇄ OneDrive manual-sync helper.
+ *
+ * Runs as a per-user systemd service, listens on loopback WebSocket for the
+ * button injected into GenOffice's preload scripts, answers "is this file in
+ * sync?" and, on request, performs one immediate `onedrive --sync`.
+ *
+ * The app's CSP already allows ws://localhost:* (connect-src), so the
+ * renderer can talk to this service without any CDP/debug port.
+ */
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
+const { DatabaseSync } = require('node:sqlite');
+const { WebSocketServer } = require('ws');
+
+const DATA_DIR =
+  process.env.GENOFFICE_ONEDRIVE_DATA ||
+  path.join(os.homedir(), '.local', 'share', 'genoffice-onedrive');
+const PORT = Number(process.env.GENOFFICE_ONEDRIVE_PORT || 47823);
+const ONEDRIVE_CONFIG_DIR =
+  process.env.ONEDRIVE_CONFIG_DIR || path.join(os.homedir(), '.config', 'onedrive');
+const GENOFFICE_CONFIG_DIR =
+  process.env.GENOFFICE_CONFIG_DIR || path.join(os.homedir(), '.config', 'GenOffice');
+const ONEDRIVE_BIN = process.env.ONEDRIVE_BIN || '/usr/bin/onedrive';
+const SYNC_TIMEOUT_MS = Number(process.env.GENOFFICE_ONEDRIVE_SYNC_TIMEOUT || 180000);
+const TOKEN_FILE = path.join(DATA_DIR, 'token');
+const LOG_FILE = path.join(DATA_DIR, 'helper.log');
+
+const SUPPORTED_EXT = /\.(docx|docm|dotx|dotm|xlsx|xlsm|xlsb|csv|tsv|pptx|pptm|potx|pdf|md|markdown|mdown|mkd|html?|htm|txt|odt|ods|odp)$/i;
+
+function log(...args) {
+  const line = `${new Date().toISOString()} ${args.join(' ')}\n`;
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.appendFileSync(LOG_FILE, line);
+  } catch {
+    /* logging must never break a request */
+  }
+  process.stdout.write(line);
+}
+
+function ensureToken() {
+  try {
+    const existing = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
+    if (existing.length >= 32) return existing;
+  } catch {
+    /* create below */
+  }
+  const token = crypto.randomBytes(24).toString('hex');
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(TOKEN_FILE, token + '\n', { mode: 0o600 });
+  return token;
+}
+
+function expandHome(value) {
+  if (!value) return value;
+  let out = value.replace(/\$\{HOME\}/g, os.homedir()).replace(/^\$HOME/, os.homedir());
+  if (out === '~') out = os.homedir();
+  else if (out.startsWith('~/')) out = path.join(os.homedir(), out.slice(2));
+  return out;
+}
+
+function readOnedriveConfig() {
+  const result = {
+    configDir: ONEDRIVE_CONFIG_DIR,
+    syncDir: path.join(os.homedir(), 'OneDrive'),
+    monitorIntervalSeconds: 600,
+    raw: {},
+  };
+  let text = '';
+  try {
+    text = fs.readFileSync(path.join(ONEDRIVE_CONFIG_DIR, 'config'), 'utf8');
+  } catch {
+    return result;
+  }
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith(';')) continue;
+    const eq = line.indexOf('=');
+    if (eq < 0) continue;
+    const key = line.slice(0, eq).trim();
+    let value = line.slice(eq + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    result.raw[key] = value;
+    if (key === 'sync_dir') result.syncDir = path.resolve(expandHome(value));
+    if (key === 'monitor_interval') {
+      const n = Number(value);
+      if (Number.isFinite(n) && n > 0) result.monitorIntervalSeconds = n;
+    }
+  }
+  return result;
+}
+
+function readSyncList() {
+  try {
+    return fs
+      .readFileSync(path.join(ONEDRIVE_CONFIG_DIR, 'sync_list'), 'utf8')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith('#') && !line.startsWith(';'));
+  } catch {
+    return [];
+  }
+}
+
+function globToRegExp(pattern) {
+  let out = '^';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '*') {
+      if (pattern[i + 1] === '*') {
+        out += '.*';
+        i += 1;
+      } else {
+        out += '[^/]*';
+      }
+    } else if (ch === '?') {
+      out += '[^/]';
+    } else {
+      out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(out + '$');
+}
+
+function isInSyncList(relativePath, patterns) {
+  if (!patterns.length) return true;
+  let included = false;
+  for (const raw of patterns) {
+    const negated = raw.startsWith('!');
+    const pattern = (negated ? raw.slice(1) : raw)
+      .replace(/^\/+/, '')
+      .replace(/\/+$/, '');
+    if (!pattern) continue;
+    const hit =
+      relativePath === pattern ||
+      relativePath.startsWith(pattern + '/') ||
+      globToRegExp(pattern).test(relativePath);
+    if (hit) included = !negated;
+  }
+  return included;
+}
+
+function readItemsSnapshot() {
+  const source = path.join(ONEDRIVE_CONFIG_DIR, 'items.sqlite3');
+  if (!fs.existsSync(source)) return null;
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'genoffice-onedrive-'));
+    try {
+      for (const suffix of ['', '-wal', '-shm']) {
+        const from = source + suffix;
+        if (fs.existsSync(from)) fs.copyFileSync(from, path.join(tmp, 'items.sqlite3' + suffix));
+      }
+      const db = new DatabaseSync(path.join(tmp, 'items.sqlite3'), { readOnly: true });
+      try {
+        const rows = db
+          .prepare(
+            'SELECT driveId, id, name, parentId, type, size, mtime, syncStatus FROM item'
+          )
+          .all();
+        return rows;
+      } finally {
+        db.close();
+      }
+    } catch (err) {
+      lastError = err;
+      const until = Date.now() + 80;
+      while (Date.now() < until) {
+        /* tiny synchronous backoff; the DB is rewritten by the monitor */
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+  log('readItemsSnapshot failed:', String(lastError && lastError.message));
+  return null;
+}
+
+function buildRemotePathMap(rows) {
+  const byKey = new Map();
+  for (const row of rows) byKey.set(`${row.driveId}\u0000${row.id}`, row);
+  const cache = new Map();
+  const visiting = new Set();
+
+  function resolve(row) {
+    const key = `${row.driveId}\u0000${row.id}`;
+    if (cache.has(key)) return cache.get(key);
+    if (visiting.has(key)) return '';
+    if (row.type === 'root' || row.name === 'root') {
+      cache.set(key, '');
+      return '';
+    }
+    visiting.add(key);
+    let parentPath = '';
+    if (row.parentId) {
+      const parent = byKey.get(`${row.driveId}\u0000${row.parentId}`);
+      if (parent && parent !== row) parentPath = resolve(parent);
+    }
+    visiting.delete(key);
+    const name = row.name;
+    const full = parentPath ? `${parentPath}/${name}` : name;
+    cache.set(key, full);
+    return full;
+  }
+
+  const map = new Map();
+  for (const row of rows) {
+    if (row.type !== 'file') continue;
+    map.set(resolve(row), row);
+  }
+  return map;
+}
+
+function readJson(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function readMonitorStatus() {
+  const status = readJson(path.join(ONEDRIVE_CONFIG_DIR, 'monitor-status.json'));
+  if (!status) return null;
+  const conditions = status.conditions || {};
+  return {
+    pid: status.pid || null,
+    reachable: conditions.onedrive_reachability === 'reachable',
+    reachability: conditions.onedrive_reachability || 'unknown',
+    systemTime: conditions.system_time || 'unknown',
+    state: (status.process && status.process.state) || 'unknown',
+    monitor: Boolean(status.mode && status.mode.monitor),
+    lastCycleAt: (status.sync && status.sync.last_cycle && status.sync.last_cycle.completed_at) || null,
+    lastSuccessAt: (status.sync && status.sync.last_successful_sync_at) || null,
+    lastResult:
+      (status.sync && status.sync.last_cycle && status.sync.last_cycle.result) || null,
+    uploadFailures:
+      (status.sync && status.sync.last_cycle && status.sync.last_cycle.upload_failures) || 0,
+    downloadFailures:
+      (status.sync && status.sync.last_cycle && status.sync.last_cycle.download_failures) || 0,
+  };
+}
+
+let syncState = {
+  running: false,
+  stage: 'idle',
+  startedAt: null,
+  finishedAt: null,
+  ok: null,
+  message: null,
+  outputTail: null,
+};
+
+function publicSyncState() {
+  return {
+    running: syncState.running,
+    stage: syncState.stage,
+    startedAt: syncState.startedAt,
+    finishedAt: syncState.finishedAt,
+    ok: syncState.ok,
+    message: syncState.message,
+    outputTail: syncState.outputTail,
+  };
+}
+
+function localEpochSeconds(stat) {
+  return Math.floor(stat.mtimeMs / 1000);
+}
+
+function remoteEpochSeconds(value) {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
+
+function formatBytes(n) {
+  if (!Number.isFinite(n)) return '';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function resolveByDocumentName(name) {
+  if (!name || typeof name !== 'string') return null;
+  const base = path.basename(name.trim());
+  if (!SUPPORTED_EXT.test(base)) return null;
+  const candidates = [];
+  const openDocs = readJson(path.join(GENOFFICE_CONFIG_DIR, 'open-documents.json'));
+  if (openDocs && Array.isArray(openDocs.paths)) candidates.push(...openDocs.paths);
+  const recent = readJson(path.join(GENOFFICE_CONFIG_DIR, 'recent.json'));
+  if (Array.isArray(recent)) candidates.push(...recent);
+  const matches = Array.from(
+    new Set(candidates.filter((p) => typeof p === 'string' && path.basename(p) === base))
+  );
+  if (matches.length === 1) return matches[0];
+  return null;
+}
+
+function computeStatus(input) {
+  const requestPath =
+    input && typeof input.path === 'string' && input.path.trim() ? input.path.trim() : null;
+  let filePath = requestPath;
+  let resolvedFrom = null;
+  if (!filePath && input && input.name) {
+    filePath = resolveByDocumentName(input.name);
+    if (filePath) resolvedFrom = 'document-name';
+  }
+
+  const cfg = readOnedriveConfig();
+  const monitor = readMonitorStatus();
+  const base = {
+    generatedAt: new Date().toISOString(),
+    path: filePath || null,
+    requestedPath: requestPath,
+    resolvedFrom,
+    syncDir: cfg.syncDir,
+    monitor,
+    sync: publicSyncState(),
+  };
+
+  if (!filePath) {
+    return {
+      ...base,
+      state: 'no-file',
+      title: '未识别文件',
+      detail: '当前窗口还没有保存过的文件',
+      offline: monitor ? !monitor.reachable : false,
+    };
+  }
+
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    return {
+      ...base,
+      state: 'no-file',
+      title: '文件不存在',
+      detail: '文件可能已被移动或删除',
+      offline: monitor ? !monitor.reachable : false,
+    };
+  }
+  if (!stat.isFile()) {
+    return {
+      ...base,
+      state: 'not-synced',
+      title: '不是普通文件',
+      detail: filePath,
+      offline: monitor ? !monitor.reachable : false,
+    };
+  }
+
+  let effectivePath = filePath;
+  try {
+    effectivePath = fs.realpathSync(filePath);
+  } catch {
+    /* keep the literal path */
+  }
+  let effectiveSyncDir = cfg.syncDir;
+  try {
+    effectiveSyncDir = fs.realpathSync(cfg.syncDir);
+  } catch {
+    /* keep the configured path */
+  }
+
+  const relative = path.relative(effectiveSyncDir, effectivePath);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    return {
+      ...base,
+      state: 'out-of-scope',
+      title: '不在 OneDrive 目录',
+      detail: `同步目录是 ${cfg.syncDir}`,
+      relativePath: null,
+      local: { size: stat.size, mtime: new Date(stat.mtimeMs).toISOString() },
+      offline: monitor ? !monitor.reachable : false,
+    };
+  }
+
+  const relativePath = relative.split(path.sep).join('/');
+  const patterns = readSyncList();
+  if (!isInSyncList(relativePath, patterns)) {
+    return {
+      ...base,
+      state: 'out-of-scope',
+      title: '不在同步范围',
+      detail: `sync_list 只同步：${patterns.join('、') || '（未设置）'}`,
+      relativePath,
+      local: { size: stat.size, mtime: new Date(stat.mtimeMs).toISOString() },
+      offline: monitor ? !monitor.reachable : false,
+    };
+  }
+
+  const rows = readItemsSnapshot();
+  if (!rows) {
+    return {
+      ...base,
+      state: 'unknown',
+      title: '无法读取同步数据库',
+      detail: 'OneDrive 客户端的 items.sqlite3 暂时不可读',
+      relativePath,
+      local: { size: stat.size, mtime: new Date(stat.mtimeMs).toISOString() },
+      offline: monitor ? !monitor.reachable : false,
+    };
+  }
+
+  const remoteMap = buildRemotePathMap(rows);
+  const remote = remoteMap.get(relativePath) || null;
+  const localMtime = localEpochSeconds(stat);
+  const remoteMtime = remote ? remoteEpochSeconds(remote.mtime) : null;
+  const sizeMatches = remote ? Number(remote.size) === stat.size : false;
+  const mtimeMatches = remote && remoteMtime !== null ? remoteMtime === localMtime : false;
+
+  if (!remote) {
+    return {
+      ...base,
+      state: 'pending',
+      title: '尚未上传',
+      detail: '本地文件还不在 OneDrive 的同步数据库里',
+      relativePath,
+      local: {
+        size: stat.size,
+        sizeLabel: formatBytes(stat.size),
+        mtime: new Date(stat.mtimeMs).toISOString(),
+      },
+      remote: null,
+      offline: monitor ? !monitor.reachable : false,
+    };
+  }
+
+  const synced = remote.syncStatus === 'Y' && sizeMatches && mtimeMatches;
+  if (synced) {
+    return {
+      ...base,
+      state: 'synced',
+      title: '已同步',
+      detail: monitor && monitor.lastSuccessAt ? `OneDrive 最近一次同步：${monitor.lastSuccessAt}` : '本地与 OneDrive 一致',
+      relativePath,
+      local: {
+        size: stat.size,
+        sizeLabel: formatBytes(stat.size),
+        mtime: new Date(stat.mtimeMs).toISOString(),
+      },
+      remote: {
+        size: Number(remote.size),
+        sizeLabel: formatBytes(Number(remote.size)),
+        mtime: remote.mtime,
+        syncStatus: remote.syncStatus,
+      },
+      offline: monitor ? !monitor.reachable : false,
+    };
+  }
+
+  const reasons = [];
+  if (remote.syncStatus !== 'Y') reasons.push(`同步状态 ${remote.syncStatus || '未知'}`);
+  if (!sizeMatches) reasons.push(`大小 ${formatBytes(stat.size)} → ${formatBytes(Number(remote.size))}`);
+  if (!mtimeMatches) reasons.push('修改时间不一致');
+  return {
+    ...base,
+    state: 'pending',
+    title: '有本地改动待同步',
+    detail: reasons.join('；'),
+    relativePath,
+    local: {
+      size: stat.size,
+      sizeLabel: formatBytes(stat.size),
+      mtime: new Date(stat.mtimeMs).toISOString(),
+    },
+    remote: {
+      size: Number(remote.size),
+      sizeLabel: formatBytes(Number(remote.size)),
+      mtime: remote.mtime,
+      syncStatus: remote.syncStatus,
+    },
+    offline: monitor ? !monitor.reachable : false,
+  };
+}
+
+function runCommand(command, args, timeoutMs) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let child;
+    try {
+      child = spawn(command, args, {
+        env: {
+          ...process.env,
+          HOME: os.homedir(),
+          XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'),
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      resolve({ code: -1, stdout, stderr: String(err), timedOut, durationMs: 0 });
+      return;
+    }
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        /* ignore */
+      }
+      setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          /* ignore */
+        }
+      }, 4000);
+    }, timeoutMs);
+    child.stdout.on('data', (d) => {
+      stdout += d.toString();
+      if (stdout.length > 200000) stdout = stdout.slice(-200000);
+    });
+    child.stderr.on('data', (d) => {
+      stderr += d.toString();
+      if (stderr.length > 200000) stderr = stderr.slice(-200000);
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      resolve({ code: -1, stdout, stderr: stderr + String(err), timedOut, durationMs: Date.now() - started });
+    });
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      resolve({
+        code: code === null ? -1 : code,
+        signal,
+        stdout,
+        stderr,
+        timedOut,
+        durationMs: Date.now() - started,
+      });
+    });
+  });
+}
+
+function tail(text, max = 2500) {
+  if (!text) return '';
+  const trimmed = text.trim();
+  return trimmed.length > max ? trimmed.slice(-max) : trimmed;
+}
+
+function broadcast(message) {
+  const payload = JSON.stringify(message);
+  for (const client of wss.clients) {
+    if (client.readyState === 1) {
+      try {
+        client.send(payload);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+function setSyncStage(stage, extra) {
+  syncState.stage = stage;
+  broadcast({ type: 'sync-progress', sync: publicSyncState(), ...extra });
+}
+
+async function isUserServiceActive() {
+  const r = await runCommand('systemctl', ['--user', 'is-active', 'onedrive.service'], 5000);
+  return r.stdout.trim() === 'active';
+}
+
+let syncPromise = null;
+
+async function performSync(requestedPath) {
+  if (syncPromise) return syncPromise;
+  syncPromise = (async () => {
+    const startedAt = new Date().toISOString();
+    syncState = {
+      running: true,
+      stage: 'stopping',
+      startedAt,
+      finishedAt: null,
+      ok: null,
+      message: '正在停止 OneDrive 监控服务…',
+      outputTail: null,
+    };
+    broadcast({ type: 'sync-progress', sync: publicSyncState() });
+
+    let wasActive = false;
+    let result = { ok: false, message: '' };
+    try {
+      wasActive = await isUserServiceActive();
+      if (wasActive) {
+        const stop = await runCommand(
+          'systemctl',
+          ['--user', 'stop', 'onedrive.service'],
+          20000
+        );
+        if (stop.code !== 0) {
+          log('systemctl stop failed:', stop.stderr.trim());
+        }
+      }
+      await new Promise((r) => setTimeout(r, 900));
+
+      setSyncStage('syncing', { message: '正在与 OneDrive 同步…' });
+      const r = await runCommand(ONEDRIVE_BIN, ['--sync', '--verbose'], SYNC_TIMEOUT_MS);
+      const output = `${r.stdout}\n${r.stderr}`;
+      const errors = output
+        .split(/\r?\n/)
+        .filter((line) => /(^|\s)(ERROR|FATAL):/.test(line) || /Cannot connect/i.test(line));
+      const ok = r.code === 0 && !r.timedOut && errors.length === 0;
+      result = {
+        ok,
+        message: r.timedOut
+          ? `同步超时（${Math.round(SYNC_TIMEOUT_MS / 1000)} 秒），已中止`
+          : ok
+            ? '同步完成'
+            : `同步返回错误${r.code ? `（退出码 ${r.code}）` : ''}`,
+        outputTail: tail([...errors, ...output.split(/\r?\n/).slice(-8)].join('\n')),
+        durationMs: r.durationMs,
+      };
+    } catch (err) {
+      result = { ok: false, message: String(err), outputTail: String(err) };
+    } finally {
+      if (wasActive) {
+        setSyncStage('restarting', { message: '正在恢复 OneDrive 监控服务…' });
+        const start = await runCommand(
+          'systemctl',
+          ['--user', 'start', '--no-block', 'onedrive.service'],
+          20000
+        );
+        if (start.code !== 0) log('systemctl start failed:', start.stderr.trim());
+      }
+    }
+
+    syncState = {
+      ...syncState,
+      running: false,
+      stage: 'idle',
+      finishedAt: new Date().toISOString(),
+      ok: result.ok,
+      message: result.message,
+      outputTail: result.outputTail || null,
+    };
+    broadcast({ type: 'sync-done', sync: publicSyncState(), result });
+    syncPromise = null;
+    return result;
+  })();
+  return syncPromise;
+}
+
+const token = ensureToken();
+
+const requestHandler = (req, res) => {
+  res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+  res.end('not found\n');
+};
+
+const servers = [
+  http.createServer(requestHandler),
+  http.createServer(requestHandler),
+];
+const wss = new WebSocketServer({ noServer: true });
+
+function handleUpgrade(server, req, socket, head) {
+  let url;
+  try {
+    url = new URL(req.url, 'http://localhost');
+  } catch {
+    socket.destroy();
+    return;
+  }
+  if (url.pathname !== '/ws') {
+    socket.destroy();
+    return;
+  }
+  const supplied = url.searchParams.get('token') || '';
+  const a = Buffer.from(supplied);
+  const b = Buffer.from(token);
+  const okToken = a.length === b.length && crypto.timingSafeEqual(a, b);
+  if (!okToken) {
+    socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+}
+
+for (const server of servers) {
+  server.on('upgrade', (req, socket, head) => handleUpgrade(server, req, socket, head));
+}
+
+wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  ws.on('pong', () => {
+    ws.isAlive = true;
+  });
+  const send = (obj) => {
+    if (ws.readyState === 1) ws.send(JSON.stringify(obj));
+  };
+  send({ type: 'hello', protocol: 1, port: PORT, sync: publicSyncState() });
+
+  ws.on('message', async (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString());
+    } catch {
+      send({ type: 'error', error: 'bad-json' });
+      return;
+    }
+    if (!msg || typeof msg !== 'object') return;
+    const requestId = msg.requestId || null;
+
+    if (msg.type === 'status') {
+      try {
+        const status = computeStatus({ path: msg.path, name: msg.name });
+        send({ type: 'status', requestId, status });
+      } catch (err) {
+        send({ type: 'error', requestId, error: String(err) });
+      }
+      return;
+    }
+
+    if (msg.type === 'sync') {
+      if (syncPromise) {
+        send({ type: 'sync-busy', requestId, sync: publicSyncState() });
+        return;
+      }
+      send({ type: 'sync-accepted', requestId, sync: publicSyncState() });
+      void performSync(msg.path);
+      return;
+    }
+
+    if (msg.type === 'ping') {
+      send({ type: 'pong', requestId, time: Date.now() });
+    }
+  });
+});
+
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (ws.isAlive === false) {
+      ws.terminate();
+      continue;
+    }
+    ws.isAlive = false;
+    try {
+      ws.ping();
+    } catch {
+      /* ignore */
+    }
+  }
+}, 30000).unref();
+
+servers[0].listen(PORT, '127.0.0.1', () => {
+  log(`listening on ws://127.0.0.1:${PORT}/ws (pid ${process.pid})`);
+});
+servers[1].listen(PORT, '::1', () => {
+  log(`listening on ws://[::1]:${PORT}/ws`);
+});
+servers[1].on('error', (err) => log('ipv6 listen skipped:', String(err && err.message)));
+
+process.on('SIGTERM', () => {
+  for (const server of servers) server.close();
+  process.exit(0);
+});
