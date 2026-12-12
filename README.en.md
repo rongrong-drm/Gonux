@@ -1,7 +1,8 @@
 # Gonux
 
 **English** · [简体中文](README.md)
-(transformed by AI from Chinese)
+(translated by AI from Chinese)
+
 **Gonux = GenOffice OneDrive for Linux** — adds a WPS-style OneDrive sync button to [GenOffice](https://github.com/genspark-ai/genoffice): it shows whether the current document is in sync, and clicking it **saves first, then syncs immediately**.
 
 > Unofficial extension. It does not modify GenOffice's `app.asar`; it only appends a small block to the module preload scripts. GenOffice upgrades overwrite `resources/modules`, so the patch must be re-applied afterwards. Not affiliated with Genspark or Microsoft.
