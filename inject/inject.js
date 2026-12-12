@@ -52,6 +52,18 @@
     var toastEl = null;
     var toastTimer = null;
     var placementTimer = null;
+    var movePanelEl = null;
+    var moveTitleEl = null;
+    var moveDetailEl = null;
+    var moveTargetEl = null;
+    var moveErrorEl = null;
+    var moveCancelEl = null;
+    var moveActionEl = null;
+    var movePanelOpen = false;
+    var moveInFlight = false;
+    var moveError = '';
+    var moveTargetDir = '';
+    var moveTargetReady = false;
 
     /* ---------- i18n ---------- */
 
@@ -121,6 +133,32 @@
       }
     }
 
+    function normalizePathForCompare(value) {
+      var text = String(value || '').replace(/\\/g, '/').replace(/\/+$/, '');
+      return text || '/';
+    }
+
+    function isInsidePath(child, parent) {
+      var c = normalizePathForCompare(child);
+      var p = normalizePathForCompare(parent);
+      if (p === '/') return c.charAt(0) === '/';
+      return c === p || c.indexOf(p + '/') === 0;
+    }
+
+    function dirnameOf(value) {
+      var text = normalizePathForCompare(value);
+      var idx = text.lastIndexOf('/');
+      return idx <= 0 ? '/' : text.slice(0, idx);
+    }
+
+    function isOnlineNow() {
+      try {
+        return networkOnline && navigator.onLine !== false;
+      } catch (err) {
+        return networkOnline;
+      }
+    }
+
     function applyDirection() {
       var dir = isRtl() ? 'rtl' : 'ltr';
       if (hostEl) {
@@ -131,6 +169,10 @@
         toastEl.lang = lang;
         toastEl.dir = dir;
       }
+      if (movePanelEl) {
+        movePanelEl.lang = lang;
+        movePanelEl.dir = dir;
+      }
     }
 
     function setLanguage(next) {
@@ -140,6 +182,7 @@
       applyDirection();
       render();
       place();
+      if (movePanelOpen) renderMovePanel();
     }
 
     function initLanguage() {
@@ -615,7 +658,29 @@
         'background:rgba(24,24,27,.92);color:#fff;font-family:inherit;font-size:12px;line-height:1.45;' +
         'box-shadow:0 4px 18px rgba(0,0,0,.28);opacity:0;transform:translateY(4px);transition:opacity .16s,transform .16s;' +
         'pointer-events:none}' +
-        '#__genoffice_onedrive_toast.show{opacity:1;transform:translateY(0)}';
+        '#__genoffice_onedrive_toast.show{opacity:1;transform:translateY(0)}' +
+        '#__genoffice_onedrive_move_panel{position:fixed;z-index:2147483647;width:min(360px,calc(100vw - 24px));box-sizing:border-box;' +
+        'padding:13px;border-radius:16px;background:rgba(24,24,27,.96);color:#fff;font-family:inherit;font-size:12px;' +
+        'line-height:1.45;box-shadow:0 12px 36px rgba(0,0,0,.34);opacity:0;transform:translateY(-4px);' +
+        'transition:opacity .16s ease,transform .16s ease;pointer-events:none;-webkit-app-region:no-drag;app-region:no-drag;' +
+        'backdrop-filter:blur(14px)}' +
+        '#__genoffice_onedrive_move_panel.show{opacity:1;transform:translateY(0);pointer-events:auto}' +
+        '#__genoffice_onedrive_move_panel .go-od-move-title{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;line-height:1.3}' +
+        '#__genoffice_onedrive_move_panel .go-od-move-icon{display:inline-flex;width:16px;height:16px;align-items:center;justify-content:center;flex:none;opacity:.9}' +
+        '#__genoffice_onedrive_move_panel .go-od-move-detail{margin-top:6px;color:rgba(255,255,255,.72)}' +
+        '#__genoffice_onedrive_move_panel .go-od-move-target{margin-top:8px;padding:6px 8px;border-radius:8px;background:rgba(255,255,255,.08);' +
+        'color:rgba(255,255,255,.86);font-size:11px;word-break:break-all}' +
+        '#__genoffice_onedrive_move_panel .go-od-move-error{margin-top:6px;color:#ff8a80}' +
+        '#__genoffice_onedrive_move_panel .go-od-move-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:11px}' +
+        '#__genoffice_onedrive_move_panel .go-od-move-actions button{display:inline-flex;align-items:center;justify-content:center;' +
+        'padding:5px 11px;border-radius:8px;border:1px solid transparent;font-family:inherit;font-size:12px;font-weight:500;' +
+        'line-height:18px;cursor:pointer;white-space:nowrap;pointer-events:auto;-webkit-app-region:no-drag;app-region:no-drag}' +
+        '#__genoffice_onedrive_move_panel .go-od-move-primary{background:#0b66c3;border-color:#0b66c3;color:#fff}' +
+        '#__genoffice_onedrive_move_panel .go-od-move-primary:hover:not(:disabled){background:#0a5aa8;border-color:#0a5aa8}' +
+        '#__genoffice_onedrive_move_panel .go-od-move-primary:disabled{opacity:.55;cursor:default}' +
+        '#__genoffice_onedrive_move_panel .go-od-move-secondary{background:transparent;border-color:rgba(255,255,255,.22);color:#fff}' +
+        '#__genoffice_onedrive_move_panel .go-od-move-secondary:hover:not(:disabled){background:rgba(255,255,255,.12)}' +
+        '#__genoffice_onedrive_move_panel .go-od-move-secondary:disabled{opacity:.55;cursor:default}';
       (document.head || document.documentElement).appendChild(style);
     }
 
@@ -856,6 +921,107 @@
       }, 3200);
     }
 
+    /* ---------- move-to-OneDrive island ---------- */
+
+    function getDefaultSaveDir() {
+      return new Promise(function (resolve) {
+        var pending;
+        try {
+          pending = ipcRenderer.invoke('home:get-default-save-dir');
+        } catch (err) {
+          resolve('');
+          return;
+        }
+        if (!pending || typeof pending.then !== 'function') {
+          resolve('');
+          return;
+        }
+        pending.then(
+          function (value) {
+            resolve(typeof value === 'string' ? value : '');
+          },
+          function () {
+            resolve('');
+          }
+        );
+      });
+    }
+
+    function renderMovePanel() {
+      if (!movePanelEl) return;
+      moveTitleEl.textContent = t('moveTitle');
+      moveDetailEl.textContent = detailFor(status) || t('outOfScopeDetail');
+      moveTargetEl.textContent = moveTargetDir || '';
+      moveTargetEl.style.display = moveTargetDir ? '' : 'none';
+      var errorText = moveError || (!moveTargetReady && !moveInFlight ? t('moveUnavailable') : '');
+      moveErrorEl.textContent = errorText;
+      moveErrorEl.style.display = errorText ? '' : 'none';
+      moveActionEl.textContent = moveInFlight ? t('movingFile') : t('moveAction');
+      moveCancelEl.textContent = t('cancel');
+      moveActionEl.disabled = moveInFlight || !moveTargetReady;
+      moveCancelEl.disabled = moveInFlight;
+      applyDirection();
+    }
+
+    function showMovePanel() {
+      if (!movePanelEl) return;
+      movePanelEl.classList.add('show');
+      placeMovePanel();
+      var raf =
+        (window && window.requestAnimationFrame) ||
+        function (fn) {
+          setTimeout(fn, 0);
+        };
+      raf(function () {
+        placeMovePanel();
+      });
+    }
+
+    function closeMovePanel() {
+      movePanelOpen = false;
+      moveInFlight = false;
+      moveError = '';
+      if (movePanelEl) movePanelEl.classList.remove('show');
+    }
+
+    function placeMovePanel() {
+      if (!movePanelEl || !movePanelOpen || !hostEl) return;
+      var rect = hostEl.getBoundingClientRect();
+      var width = movePanelEl.offsetWidth || 340;
+      var height = movePanelEl.offsetHeight || 140;
+      var viewportHeight = window.innerHeight || 800;
+      var margin = 8;
+      var right = Math.max(
+        8,
+        Math.min(window.innerWidth - rect.right, window.innerWidth - width - 8)
+      );
+      var top = rect.bottom + margin;
+      if (top + height > viewportHeight - 8) {
+        var above = rect.top - height - margin;
+        top = above >= 8 ? above : Math.max(8, viewportHeight - height - 8);
+      }
+      movePanelEl.style.right = right + 'px';
+      movePanelEl.style.left = 'auto';
+      movePanelEl.style.top = Math.max(8, top) + 'px';
+      movePanelEl.style.bottom = 'auto';
+    }
+
+    function onMovePanelPointerDown(event) {
+      if (!movePanelOpen || moveInFlight) return;
+      var target = event && event.target;
+      if (movePanelEl && movePanelEl.contains(target)) return;
+      if (hostEl && hostEl.contains(target)) return;
+      closeMovePanel();
+    }
+
+    function onMovePanelKeyDown(event) {
+      if (!movePanelOpen || moveInFlight || !event) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeMovePanel();
+      }
+    }
+
     function place() {
       if (!hostEl) return;
       var compact = window.innerWidth < 500;
@@ -887,6 +1053,7 @@
             toastEl.style.top = Math.max(30, rect.top + rect.height + 8) + 'px';
             toastEl.style.bottom = 'auto';
           }
+          if (movePanelOpen) placeMovePanel();
           return;
         }
       }
@@ -899,6 +1066,7 @@
         toastEl.style.top = 'auto';
         toastEl.style.bottom = '56px';
       }
+      if (movePanelOpen) placeMovePanel();
     }
 
     function sendSync() {
@@ -906,9 +1074,135 @@
       send({ type: 'sync', requestId: statusSeq, path: currentPath });
     }
 
+    function beginSync() {
+      if (syncRunning()) return;
+      busyStage = 'syncing';
+      busy = true;
+      render();
+      scheduleRefresh(0);
+      setTimeout(sendSync, 80);
+    }
+
+    function openMovePanel() {
+      if (!currentPath || moveInFlight || !movePanelEl) return;
+      moveError = '';
+      movePanelOpen = true;
+      moveTargetDir = (status && status.syncDir) || '';
+      moveTargetReady = Boolean(moveTargetDir);
+      renderMovePanel();
+      if (toastEl) toastEl.classList.remove('show');
+      showMovePanel();
+      getDefaultSaveDir().then(function (defaultDir) {
+        if (!movePanelOpen) return;
+        var syncDir = (status && status.syncDir) || '';
+        var target = syncDir;
+        if (defaultDir && syncDir && isInsidePath(defaultDir, syncDir)) {
+          target = defaultDir;
+        }
+        moveTargetDir = target;
+        var sameDir =
+          Boolean(target) &&
+          dirnameOf(currentPath) === normalizePathForCompare(target);
+        if (!target || (sameDir && status && status.detailKey !== 'outsideSyncDir')) {
+          moveTargetReady = false;
+          moveError = t('moveUnavailable');
+        } else {
+          moveTargetReady = true;
+        }
+        renderMovePanel();
+        placeMovePanel();
+      });
+    }
+
+    function moveCurrentFile() {
+      if (moveInFlight || !moveTargetReady || !currentPath) return;
+      moveInFlight = true;
+      moveError = '';
+      renderMovePanel();
+      var source = currentPath;
+      var target = moveTargetDir;
+      var proceed;
+      if (localDirty) {
+        busyStage = 'saving';
+        busy = true;
+        render();
+        proceed = saveBeforeSync().then(function (res) {
+          busyStage = null;
+          busy = false;
+          render();
+          if (!res.ok) {
+            moveInFlight = false;
+            moveError = res.error || t('saveFailed');
+            renderMovePanel();
+            return false;
+          }
+          localDirty = false;
+          return true;
+        });
+      } else {
+        proceed = Promise.resolve(true);
+      }
+
+      proceed
+        .then(function (ok) {
+          if (!ok) return null;
+          return ipcRenderer.invoke('home:move-paths', [source], target, 'keepBoth');
+        })
+        .then(function (result) {
+          if (!result) {
+            moveInFlight = false;
+            moveError = t('moveUnavailable');
+            renderMovePanel();
+            return;
+          }
+          if (result.moved && result.moved.length) {
+            setCurrentPath(result.moved[0].to, 'move');
+            closeMovePanel();
+            if (!isOnlineNow()) {
+              showToast(t('movedOffline'));
+              return;
+            }
+            beginSync();
+            return;
+          }
+          if (
+            normalizePathForCompare(dirnameOf(source)) === normalizePathForCompare(target)
+          ) {
+            closeMovePanel();
+            if (!isOnlineNow()) {
+              showToast(t('movedOffline'));
+              return;
+            }
+            beginSync();
+            return;
+          }
+          if (result.failed && result.failed.length) {
+            moveError = result.failed[0].error || t('moveFailed');
+          } else if (result.conflicts && result.conflicts.length) {
+            moveError = t('moveFailed');
+          } else {
+            moveError = t('moveUnavailable');
+          }
+          moveInFlight = false;
+          renderMovePanel();
+        })
+        .catch(function (err) {
+          moveInFlight = false;
+          moveError = String(err || '') || t('moveUnavailable');
+          renderMovePanel();
+        });
+    }
+
     function startSync() {
       if (syncRunning()) return;
       checkDirty();
+
+      if (currentPath && status && status.state === 'out-of-scope') {
+        openMovePanel();
+        return;
+      }
+
+      if (movePanelOpen) closeMovePanel();
 
       if (!networkOnline) {
         if (localDirty) {
@@ -929,11 +1223,6 @@
         } else {
           showToast(t('noNetworkCannotSync'));
         }
-        return;
-      }
-
-      if (currentPath && status && status.state === 'out-of-scope') {
-        showToast(detailFor(status) || t('outOfScopeDetail'));
         return;
       }
 
@@ -958,7 +1247,13 @@
           if (!currentPath) {
             // 让服务端按窗口标题再解析一次路径，然后照常做一次全局同步。
             scheduleRefresh(0);
-            setTimeout(sendSync, 350);
+            setTimeout(function () {
+              if (status && status.state === 'out-of-scope') {
+                openMovePanel();
+              } else {
+                sendSync();
+              }
+            }, 400);
           } else {
             setTimeout(sendSync, 80);
           }
@@ -1000,13 +1295,65 @@
       toastEl = document.createElement('div');
       toastEl.id = '__genoffice_onedrive_toast';
 
+      movePanelEl = document.createElement('div');
+      movePanelEl.id = '__genoffice_onedrive_move_panel';
+      movePanelEl.setAttribute('role', 'dialog');
+
+      var moveTitleRow = document.createElement('div');
+      moveTitleRow.className = 'go-od-move-title';
+      var moveIcon = document.createElement('span');
+      moveIcon.className = 'go-od-move-icon';
+      moveIcon.innerHTML = cloudSvg('');
+      moveTitleEl = document.createElement('span');
+      moveTitleRow.appendChild(moveIcon);
+      moveTitleRow.appendChild(moveTitleEl);
+
+      moveDetailEl = document.createElement('div');
+      moveDetailEl.className = 'go-od-move-detail';
+      moveTargetEl = document.createElement('div');
+      moveTargetEl.className = 'go-od-move-target';
+      moveErrorEl = document.createElement('div');
+      moveErrorEl.className = 'go-od-move-error';
+
+      var moveActions = document.createElement('div');
+      moveActions.className = 'go-od-move-actions';
+      moveCancelEl = document.createElement('button');
+      moveCancelEl.type = 'button';
+      moveCancelEl.className = 'go-od-move-secondary';
+      moveActionEl = document.createElement('button');
+      moveActionEl.type = 'button';
+      moveActionEl.className = 'go-od-move-primary';
+      moveActions.appendChild(moveCancelEl);
+      moveActions.appendChild(moveActionEl);
+
+      movePanelEl.appendChild(moveTitleRow);
+      movePanelEl.appendChild(moveDetailEl);
+      movePanelEl.appendChild(moveTargetEl);
+      movePanelEl.appendChild(moveErrorEl);
+      movePanelEl.appendChild(moveActions);
+
+      moveCancelEl.addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeMovePanel();
+      });
+      moveActionEl.addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        moveCurrentFile();
+      });
+
       document.body.appendChild(hostEl);
       document.body.appendChild(toastEl);
+      document.body.appendChild(movePanelEl);
       applyDirection();
       place();
       checkDirty();
       render();
       connect();
+
+      document.addEventListener('pointerdown', onMovePanelPointerDown, true);
+      document.addEventListener('keydown', onMovePanelKeyDown, true);
 
       window.addEventListener('resize', place, { passive: true });
       window.addEventListener('online', function () {
