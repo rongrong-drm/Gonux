@@ -4,33 +4,33 @@
 
 **Gonux = GenOffice OneDrive for Linux** — 给 [GenOffice](https://github.com/genspark-ai/genoffice) 加一个类似 WPS 的 OneDrive 手动同步按钮：实时显示当前文档是否已同步，点击后**先保存、再立即同步**。
 
-> 非官方扩展。不修改 GenOffice 的 `app.asar`，只在其模块 preload 末尾追加一段代码；GenOffice 升级覆盖 `resources/modules` 后需要重新执行补丁。与 Genspark、Microsoft 均无关联。
+> 非官方扩展。不修改 GenOffice 的 `app.asar`，只在其模块 preload 末尾追加代码；GenOffice 升级覆盖 `resources/modules` 后需要重新执行补丁。与 Genspark、Microsoft 均无关联。
 
 ## 功能
 
 - 文档 / 表格 / 幻灯片 / PDF / Markdown / HTML 窗口右上角显示状态按钮；
 - 编辑文档后立即变成「未同步」（读取应用自己的脏状态，不轮询文档内容）；
 - 点击按钮：先保存当前文档，再停止 `onedrive --monitor`、执行一次 `onedrive --sync`，最后恢复监控；
-- 可选 **`--upload-only` 快速模式**：只把本地改动上传到 OneDrive，跳过云端差异检查，适合频繁保存的小文件；默认仍是完整同步；
+- 可选 **`--upload-only` 快速模式**：只把本地改动上传到 OneDrive，跳过云端差异检查；默认仍是完整同步；
 - 状态含义：
   - **已同步**：磁盘文件与 OneDrive 数据库一致；
-  - **未同步**（橙色）：文档里有未保存的修改，点击会先保存；
+  - **未同步**（橙色）：文档里有未保存的修改，点击会先保存,再同步到onedrive；
   - **待同步**：已保存到磁盘，但还没上传；
   - **未同步**（灰色）：文件不在 `~/OneDrive` 或不在 `sync_list` 范围内；
   - **未保存**：当前窗口还没有保存过的文件；
   - **无网络**：设备无法连接网络时显示（灰色）；点击会先把未保存修改保存到本地；
   - **OneDrive 离线**：网络已连接但暂时访问不到 OneDrive 时显示（橙色）；
   - **空间已满**（红色）：OneDrive 配额已用尽，或剩余空间不足以容纳当前文件；此时同步会失败，需要清理文件或扩容；
-- 窗口宽度小于 500px 时自动切换为纯图标模式，只显示云朵图标，悬停时显示完整状态；
-- 界面文案跟随 GenOffice 的语言设置，支持其全部 23 种 UI 语言，切换语言后立即生效；
+- 窗口宽度小于 500px 时自动切换为纯图标模式，只显示图标，悬停时显示完整状态；
+- 界面文案跟随 GenOffice 的语言设置，支持其全部 23 种 UI 语言，切换语言后立即生效（中文除外的语言由人工智能翻译自中文）；
 - 同步期间显示「保存中… / 同步中…」，完成后提示结果并自动刷新。
 
 ## 系统要求
 
 > **必须安装 [abraunegg/onedrive](https://github.com/abraunegg/onedrive)（Linux 上的 OneDrive 命令行客户端）。**
 > 不同发行版的包名不同：Arch 系 AUR 叫 `onedrive-abraunegg`；Debian / Ubuntu 与 Fedora / RHEL 系都叫 `onedrive`。
-> 本项目不直接连接微软服务器，也不会自己上传/下载文件；状态检查和同步都复用这个客户端。
-> 没有它，按钮会显示「无法读取同步数据库」或同步失败。
+> 本项目不直接连接微软服务器，也不会上传/下载文件；状态检查和同步都使用此客户端。
+> 若为安装该应用，按钮会显示「无法读取同步数据库」或同步失败。
 
 - Linux + systemd 用户服务；
 - **abraunegg/onedrive**：提供 `/usr/bin/onedrive`、`~/.config/onedrive/` 和 `onedrive.service`；
@@ -276,10 +276,10 @@ Apache-2.0。GenOffice 本身也是 Apache-2.0；本项目是独立的外部补�
 
 ## 命名说明
 
-项目对外名称是 **Gonux**。为了不打断已经安装好的服务，内部的 systemd 单元、数据目录和环境变量暂时沿用旧名：
+项目名称为 **Gonux**。但内部的 systemd 单元、数据目录和环境变量使用如下名称：
 
 - `genoffice-onedrive-sync.service`
 - `~/.local/share/genoffice-onedrive/`
 - `GENOFFICE_ONEDRIVE_*`
 
-它们只是实现细节，不影响使用；后续版本可以再做一次无痛迁移。
+不影响使用。
