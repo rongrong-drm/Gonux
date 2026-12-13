@@ -48,9 +48,12 @@ function usage() {
     '    --genoffice-root <路径> GenOffice 安装目录，默认 /opt/GenOffice',
     '',
     '  示例:',
-    '    npx gonux install --upload-only',
-    '    sudo npx gonux patch',
-    '    npx gonux uninstall',
+    '    gonux install --upload-only',
+    '    sudo gonux patch',
+    '    gonux uninstall',
+    '',
+    '  安装:',
+    '    npm install -g @rongrong-drm/gonux',
     '',
   );
   console.log(lines.join('\n'));

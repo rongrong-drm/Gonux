@@ -123,18 +123,24 @@ bash ./install.sh
 sha256sum -c gonux-*.tar.gz.sha256
 ```
 
-### 通过 npm 安装
+### 通过 GitHub Packages 安装
+
+包发布在 GitHub Packages：`@rongrong-drm/gonux`。先配置一次 registry（公开包同样需要 token，这是 GitHub Packages 的限制）：
 
 ```bash
-npm install -g gonux
+# ~/.npmrc
+@rongrong-drm:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=你的_GitHub_Token
+```
+
+Token 在 [GitHub → Settings → Developer settings → Personal access tokens](https://github.com/settings/tokens) 生成，勾选 `read:packages` 即可。然后安装：
+
+```bash
+npm install -g @rongrong-drm/gonux
 gonux install
 ```
 
-不想全局安装也可以用 `npx`：
-
-```bash
-npx gonux install
-```
+不想配置 token 的话，直接用下面的压缩包或源码安装方式即可。
 
 `gonux` 提供的命令：
 
@@ -145,7 +151,7 @@ npx gonux install
 | `gonux patch` | GenOffice 升级后重新打补丁（需要 sudo，非 root 运行时会自动提权） |
 | `gonux package` | 生成自包含的发布压缩包 |
 
-通用选项：`--upload-only`（只上传本地改动）、`--port <端口>`（默认 47823）、`--genoffice-root <路径>`。npm 包已声明 `ws` 依赖，安装助手时直接复用，不需要联网下载。
+通用选项：`--upload-only`（只上传本地改动）、`--port <端口>`（默认 47823）、`--genoffice-root <路径>`。包已声明 `ws` 依赖，安装助手时直接复用，不需要联网下载。
 
 ### 从源码安装
 
@@ -315,7 +321,7 @@ gonux uninstall
 
 ```
 Gonux/
-├── package.json               # npm 包定义（name: gonux, bin: gonux）
+├── package.json               # 包定义（name: @rongrong-drm/gonux, bin: gonux）
 ├── bin/
 │   └── gonux.js               # CLI 入口，把命令转发给下面的脚本
 ├── install.sh                 # 一键安装（服务 + 补丁）
@@ -353,15 +359,16 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-发布到 npm：
+发布到 GitHub Packages：
 
 ```bash
-npm login          # 首次需要登录
-npm version patch  # 或 minor / major，会更新版本号并打标签
-npm publish        # 发布到 https://www.npmjs.com/package/gonux
+npm version patch        # 或 minor / major，会更新版本号并提交、打标签
+git push --follow-tags   # 推送标签后 Actions 自动发布
 ```
 
-工作流里也带了发布步骤：给仓库配置 `NPM_TOKEN` secret（Automation 类型 token）后，推送 `v*` 标签会同时发布到 npm；没有配置则自动跳过。
+包会出现在 <https://github.com/rongrong-drm/Gonux/pkgs/npm/gonux>，安装方式见上文「通过 GitHub Packages 安装」。发布用的是 Actions 自带的 `GITHUB_TOKEN`，不需要额外配置 secret。
+
+如果以后有了 npm 账号，把 Automation token 存成仓库的 `NPM_TOKEN` secret，同一次标签发布也会同时发到 npmjs。
 
 ## License
 

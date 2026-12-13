@@ -124,18 +124,24 @@ An optional `.sha256` file is published next to the archive:
 sha256sum -c gonux-*.tar.gz.sha256
 ```
 
-### Install from npm
+### Install from GitHub Packages
+
+The package lives at `@rongrong-drm/gonux` on GitHub Packages. Configure the registry once (public packages still require a token, which is a GitHub Packages limitation):
 
 ```bash
-npm install -g gonux
+# ~/.npmrc
+@rongrong-drm:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=YOUR_GITHUB_TOKEN
+```
+
+Create the token under [GitHub → Settings → Developer settings → Personal access tokens](https://github.com/settings/tokens) with the `read:packages` scope. Then install:
+
+```bash
+npm install -g @rongrong-drm/gonux
 gonux install
 ```
 
-Or run it without a global install:
-
-```bash
-npx gonux install
-```
+If you would rather not deal with a token, use the archive or source install below instead.
 
 Commands provided by `gonux`:
 
@@ -146,7 +152,7 @@ Commands provided by `gonux`:
 | `gonux patch` | Re-apply the patch after a GenOffice upgrade (uses sudo when not root) |
 | `gonux package` | Build the self-contained release archive |
 
-Shared options: `--upload-only`, `--port <port>` (default 47823) and `--genoffice-root <path>`. The npm package declares `ws` as a dependency, so the installer reuses it and never needs to download anything.
+Shared options: `--upload-only`, `--port <port>` (default 47823) and `--genoffice-root <path>`. The package declares `ws` as a dependency, so the installer reuses it and never needs to download anything.
 
 ### Install from source
 
@@ -320,7 +326,7 @@ This stops and removes the user service, restores the six module preload files, 
 
 ```
 Gonux/
-├── package.json               # npm package manifest (name: gonux, bin: gonux)
+├── package.json               # package manifest (name: @rongrong-drm/gonux, bin: gonux)
 ├── bin/
 │   └── gonux.js               # CLI entry that forwards commands to the scripts below
 ├── install.sh                 # one-shot installer (service + patch)
@@ -358,15 +364,16 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-Publish to npm:
+Publish to GitHub Packages:
 
 ```bash
-npm login          # once per machine
-npm version patch  # or minor / major: bumps the version and tags the commit
-npm publish        # publishes to https://www.npmjs.com/package/gonux
+npm version patch        # or minor / major: bumps the version, commits and tags
+git push --follow-tags   # pushing the tag makes Actions publish
 ```
 
-The workflow also publishes to npm when the repository has an `NPM_TOKEN` secret (an Automation token); without it the step is skipped.
+The package shows up at <https://github.com/rongrong-drm/Gonux/pkgs/npm/gonux>; see "Install from GitHub Packages" above. Publishing uses the Actions `GITHUB_TOKEN`, so no extra secret is needed.
+
+If you get an npm account later, store an Automation token as the `NPM_TOKEN` secret and the same tag push will also publish to npmjs.
 
 ## Naming note
 
