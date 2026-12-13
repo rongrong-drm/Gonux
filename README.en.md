@@ -17,7 +17,7 @@
   - **Synced**: the file on disk matches the OneDrive database.
   - **Not synced** (orange): the document has unsaved changes; clicking saves first.
   - **Pending**: saved to disk but not uploaded yet.
-  - **Not synced** (gray): the file is outside `~/OneDrive` or outside `sync_list`.
+  - **Not synced** (gray): the file is outside `~/OneDrive` or outside `sync_list`; clicking opens an inline panel that can move it into OneDrive.
   - **Unsaved**: the window has no saved file yet.
   - **No network**: shown when the device has no network connection (gray); clicking saves unsaved changes locally first.
   - **OneDrive offline**: shown when the network is up but OneDrive is temporarily unreachable (orange).
@@ -147,6 +147,19 @@ Open a file under `~/OneDrive/GenOffice`; the sync button appears in the title b
 3. When finished → **Synced**.
 
 Syncing pauses the OneDrive monitor for about 12–18 seconds (3 seconds to stop + about 11 seconds for `onedrive --sync` + restoring the monitor). Changes made during that window are picked up by the monitor after it restarts.
+
+### Moving a file into OneDrive
+
+When a file is saved outside OneDrive the button shows gray **Not synced**. Clicking it opens an inline panel attached below the button (not a modal), following GenOffice's light/dark theme:
+
+- The panel explains why the file is out of scope and shows the target folder.
+- **Move and sync** first saves unsaved changes, then moves the file through GenOffice's own file-move IPC into the default save folder, and syncs immediately.
+- If the target folder already contains the same name, both files are kept; nothing is overwritten.
+- The move updates GenOffice's tabs, recent files and write permissions at the same time.
+- While offline the file is moved first and synced when the network returns.
+- If the file is already in the target folder but still excluded by `sync_list`, the panel reports that it cannot move automatically; update `sync_list` instead.
+
+The panel uses GenOffice's CSS variables, so it adapts to light and dark mode automatically; its solid background avoids a permanent blur-filter GPU cost.
 
 ### Fast mode (upload only)
 
