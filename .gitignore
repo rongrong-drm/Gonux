@@ -18,3 +18,4 @@ Thumbs.db
 # 本地测试
 /tmp/
 /test-output/
+dist/

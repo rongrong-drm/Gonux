@@ -13,27 +13,28 @@ UPLOAD_ONLY="${GENOFFICE_ONEDRIVE_UPLOAD_ONLY:-0}"
 say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m!!\033[0m %s\n' "$*" >&2; }
 
-if ! command -v node >/dev/null 2>&1; then
-  warn "找不到 node。请先安装 Node.js 22.5+（需要内置 node:sqlite）。"
-  exit 1
-fi
-NODE_BIN="$(command -v node)"
-NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
-if [ "$NODE_MAJOR" -lt 22 ]; then
-  warn "Node.js 版本太旧（$NODE_MAJOR），需要 22.5+（node:sqlite）。"
-  exit 1
-fi
-if ! node -e 'require("node:sqlite")' >/dev/null 2>&1; then
-  warn "当前 Node 不支持 node:sqlite，请升级到 22.5+。"
-  exit 1
-fi
-if ! command -v python3 >/dev/null 2>&1; then
-  warn "找不到 python3，打补丁脚本需要它。"
-  exit 1
-fi
-if [ ! -d "${GENOFFICE_ROOT:-/opt/GenOffice}" ]; then
-  warn "找不到 GenOffice 安装目录：${GENOFFICE_ROOT:-/opt/GenOffice}"
+GENOFFICE_ROOT="${GENOFFICE_ROOT:-/opt/GenOffice}"
+if [ ! -d "$GENOFFICE_ROOT" ]; then
+  warn "找不到 GenOffice 安装目录：$GENOFFICE_ROOT"
   warn "可用 GENOFFICE_ROOT=/path/to/GenOffice 指定。"
+  exit 1
+fi
+
+NODE_BIN="$(command -v node 2>/dev/null || true)"
+NODE_OK=0
+if [ -n "$NODE_BIN" ] && \
+  "$NODE_BIN" -e 'const v=process.versions.node.split(".").map(Number);process.exit(v[0]>22||(v[0]===22&&v[1]>=5)?0:1)' >/dev/null 2>&1 && \
+  "$NODE_BIN" -e 'require("node:sqlite")' >/dev/null 2>&1; then
+  NODE_OK=1
+fi
+GENOFFICE_BIN="$GENOFFICE_ROOT/genoffice"
+if [ "$NODE_OK" = 0 ] && [ -x "$GENOFFICE_BIN" ] && \
+  ELECTRON_RUN_AS_NODE=1 "$GENOFFICE_BIN" -e 'require("node:sqlite")' >/dev/null 2>&1; then
+  NODE_OK=2
+fi
+if [ "$NODE_OK" = 0 ]; then
+  warn "找不到可用的 Node.js 22.5+（需要 node:sqlite），也无法使用 GenOffice 自带的运行时。"
+  warn "请安装 Node.js 22.5+，或确认 $GENOFFICE_BIN 存在。"
   exit 1
 fi
 
@@ -51,14 +52,33 @@ fi
 say "安装后台助手到 $DATA_DIR"
 mkdir -p "$DATA_DIR"
 chmod 700 "$DATA_DIR"
+
+if [ "$NODE_OK" = 2 ]; then
+  say "使用 GenOffice 自带的 Node 运行时"
+  cat >"$DATA_DIR/node" <<EOF
+#!/bin/sh
+ELECTRON_RUN_AS_NODE=1 exec "$GENOFFICE_BIN" "\$@"
+EOF
+  chmod 755 "$DATA_DIR/node"
+  NODE_BIN="$DATA_DIR/node"
+fi
+
 install -m 644 "$ROOT/server/server.js" "$DATA_DIR/server.js"
 install -m 644 "$ROOT/server/package.json" "$DATA_DIR/package.json"
 if [ -f "$ROOT/server/package-lock.json" ]; then
   install -m 644 "$ROOT/server/package-lock.json" "$DATA_DIR/package-lock.json"
 fi
 
-if [ ! -d "$DATA_DIR/node_modules/ws" ]; then
-  say "安装依赖 ws"
+if [ -d "$ROOT/server/node_modules/ws" ]; then
+  say "复制内置依赖 ws"
+  rm -rf "$DATA_DIR/node_modules"
+  cp -a "$ROOT/server/node_modules" "$DATA_DIR/node_modules"
+elif [ ! -d "$DATA_DIR/node_modules/ws" ]; then
+  if ! command -v npm >/dev/null 2>&1; then
+    warn "找不到 npm。请改用发布压缩包（已内置依赖），或先安装 npm。"
+    exit 1
+  fi
+  say "安装依赖 ws（需要联网）"
   if [ -f "$DATA_DIR/package-lock.json" ]; then
     (cd "$DATA_DIR" && npm ci --omit=dev --no-audit --no-fund)
   else
@@ -70,7 +90,7 @@ fi
 
 if [ ! -s "$DATA_DIR/token" ]; then
   umask 077
-  node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex")+"\n")' \
+  "$NODE_BIN" -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex")+"\n")' \
     >"$DATA_DIR/token"
 fi
 chmod 600 "$DATA_DIR/token"
@@ -127,7 +147,8 @@ sudo env \
   GENOFFICE_ONEDRIVE_TOKEN="$TOKEN" \
   GENOFFICE_ONEDRIVE_PORT="$PORT" \
   GENOFFICE_ONEDRIVE_HOME="$HOME" \
-  GENOFFICE_ROOT="${GENOFFICE_ROOT:-/opt/GenOffice}" \
+  GENOFFICE_ROOT="$GENOFFICE_ROOT" \
+  GENOFFICE_ONEDRIVE_NODE="$NODE_BIN" \
   bash "$ROOT/patch-genoffice.sh"
 
 cat <<EOF

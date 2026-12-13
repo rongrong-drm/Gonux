@@ -38,8 +38,8 @@
 - OneDrive login completed, with `~/.config/onedrive/config` and `sync_list` configured.
 - `onedrive.service` user unit enabled (`systemctl --user enable --now onedrive.service`).
 - GenOffice installed at `/opt/GenOffice` (deb/rpm package; for AppImage, extract it first and point `GENOFFICE_ROOT` at the extracted directory).
-- Node.js **22.5+** (uses the built-in `node:sqlite`).
-- `python3` and `bash`.
+- Node.js **22.5+** (uses the built-in `node:sqlite`); if absent, the installer falls back to GenOffice's bundled Electron/Node runtime, so no separate Node install is required.
+- `bash`.
 
 ### Installing abraunegg/onedrive
 
@@ -105,6 +105,27 @@ Tested with GenOffice 0.14.625 and abraunegg/onedrive 2.5.12.
 
 ## Install
 
+### Download the archive (recommended)
+
+1. Open [Releases](https://github.com/rongrong-drm/Gonux/releases) and download the latest `gonux-*.tar.gz`.
+2. Extract it and run the installer:
+
+```bash
+tar -xzf gonux-*.tar.gz
+cd gonux-*
+bash ./install.sh
+```
+
+The archive bundles the `ws` dependency, so **no `git clone` and no `npm install` are needed**. The system still needs abraunegg/onedrive and GenOffice; Node.js 22.5+ is optional because the installer can fall back to GenOffice's bundled runtime.
+
+An optional `.sha256` file is published next to the archive:
+
+```bash
+sha256sum -c gonux-*.tar.gz.sha256
+```
+
+### Install from source
+
 ```bash
 git clone https://github.com/rongrong-drm/Gonux.git
 cd Gonux
@@ -119,7 +140,7 @@ GENOFFICE_ONEDRIVE_UPLOAD_ONLY=1 bash ./install.sh
 
 `install.sh` will:
 
-1. Install the helper into `~/.local/share/genoffice-onedrive/` and install its `ws` dependency.
+1. Install the helper into `~/.local/share/genoffice-onedrive/`; the archive copies the bundled `ws`, while a source install only runs npm when the dependency is missing.
 2. Generate a random token at `~/.local/share/genoffice-onedrive/token`.
 3. Install and start `~/.config/systemd/user/genoffice-onedrive-sync.service`.
 4. Use sudo to append the button code to `/opt/GenOffice/resources/modules/*/preload/index.js`.
@@ -283,9 +304,29 @@ Gonux/
 │   ├── server.js              # local WebSocket helper
 │   ├── package.json
 │   └── package-lock.json
+├── scripts/
+│   └── package.sh             # build the release archive with ws bundled
+├── .github/workflows/release.yml  # build a Release when a v* tag is pushed
 ├── LICENSE
 ├── README.md
 └── README.en.md
+```
+
+## Releasing
+
+Build an archive locally:
+
+```bash
+bash scripts/package.sh
+```
+
+This writes `dist/gonux-<version>.tar.gz` plus its `.sha256`. The archive contains everything needed at runtime, including `server/node_modules/ws`, so users do not need npm.
+
+Pushing a `v*` tag makes GitHub Actions build and attach the archive to a Release:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
 ```
 
 ## Naming note

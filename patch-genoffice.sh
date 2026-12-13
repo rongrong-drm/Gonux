@@ -17,16 +17,22 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "需要 python3。" >&2
-  exit 1
-fi
-if ! command -v node >/dev/null 2>&1; then
-  echo "需要 node（用于语法检查）。" >&2
-  exit 1
-fi
 if [ ! -d "$GENOFFICE_ROOT" ]; then
   echo "找不到 GenOffice 目录：$GENOFFICE_ROOT" >&2
+  exit 1
+fi
+
+NODE_BIN="${GENOFFICE_ONEDRIVE_NODE:-}"
+if [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ]; then
+  NODE_BIN="$(command -v node 2>/dev/null || true)"
+fi
+if [ -z "$NODE_BIN" ] && [ -x "$GENOFFICE_ROOT/genoffice" ] && \
+  ELECTRON_RUN_AS_NODE=1 "$GENOFFICE_ROOT/genoffice" -e '0' >/dev/null 2>&1; then
+  NODE_BIN="$GENOFFICE_ROOT/genoffice"
+  export ELECTRON_RUN_AS_NODE=1
+fi
+if [ -z "$NODE_BIN" ]; then
+  echo "需要 node（用于生成和语法检查补丁），或可用的 GenOffice 自带运行时。" >&2
   exit 1
 fi
 
@@ -49,17 +55,17 @@ fi
 BLOCK_FILE="$(mktemp /tmp/genoffice-onedrive-block.XXXXXX)"
 trap 'rm -f "$BLOCK_FILE"' EXIT
 if [ "$MODE" = "add" ]; then
-  python3 - "$ROOT/inject/inject.js" "$BLOCK_FILE" "$PORT" "$TOKEN" <<'PY'
-import os
-import sys
-src, dst, port, token = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-text = open(src, encoding='utf-8').read()
-i18n_path = os.path.join(os.path.dirname(src), 'i18n.js')
-i18n = open(i18n_path, encoding='utf-8').read().strip()
-text = text.replace('__I18N_OBJECT__', i18n)
-text = text.replace('__PORT__', str(int(port))).replace('__TOKEN__', token)
-open(dst, 'w', encoding='utf-8').write(text)
-PY
+  "$NODE_BIN" - "$ROOT/inject/inject.js" "$ROOT/inject/i18n.js" "$BLOCK_FILE" "$PORT" "$TOKEN" <<'NODE'
+const fs = require('fs');
+const [src, i18nPath, out, port, token] = process.argv.slice(2);
+let text = fs.readFileSync(src, 'utf8');
+const i18n = fs.readFileSync(i18nPath, 'utf8').trim();
+text = text
+  .replace('__I18N_OBJECT__', i18n)
+  .replace('__PORT__', String(Number(port)))
+  .replace('__TOKEN__', token);
+fs.writeFileSync(out, text);
+NODE
 fi
 
 patched=0
@@ -77,28 +83,25 @@ for module in "${MODULES[@]}"; do
   fi
 
   tmp="$(mktemp --suffix=.cjs "${file}.tmp.XXXXXX")"
-  python3 - "$file" "$tmp" "$BLOCK_FILE" "$MODE" <<'PY'
-import re
-import sys
-path, out_path, block_path, mode = sys.argv[1:5]
-with open(path, encoding='utf-8') as fh:
-    text = fh.read()
-pattern = re.compile(
-    r'\n?/\* ==== genoffice-onedrive-sync BEGIN[\s\S]*?/\* ==== genoffice-onedrive-sync END ==== \*/\n?'
-)
-text = pattern.sub('\n', text)
-if mode == 'add':
-    block = open(block_path, encoding='utf-8').read().rstrip('\n')
-    text = text.rstrip('\n') + '\n\n' + block + '\n'
-else:
-    text = text.rstrip('\n') + '\n'
-with open(out_path, 'w', encoding='utf-8') as fh:
-    fh.write(text)
-PY
+  "$NODE_BIN" - "$file" "$tmp" "$BLOCK_FILE" "$MODE" <<'NODE'
+const fs = require('fs');
+const [file, out, blockPath, mode] = process.argv.slice(2);
+let text = fs.readFileSync(file, 'utf8');
+text = text.replace(
+  /\n?\/\* ==== genoffice-onedrive-sync BEGIN[\s\S]*?\/\* ==== genoffice-onedrive-sync END ==== \*\/\n?/,
+  '\n'
+);
+text = text.replace(/\s+$/, '') + '\n';
+if (mode === 'add') {
+  const block = fs.readFileSync(blockPath, 'utf8').replace(/\s+$/, '');
+  text = text.replace(/\s+$/, '') + '\n\n' + block + '\n';
+}
+fs.writeFileSync(out, text);
+NODE
 
-  if ! node --check "$tmp" >/dev/null 2>&1; then
+  if ! "$NODE_BIN" --check "$tmp" >/dev/null 2>&1; then
     echo "语法检查失败，跳过：$file" >&2
-    node --check "$tmp" >&2 || true
+    "$NODE_BIN" --check "$tmp" >&2 || true
     rm -f "$tmp"
     continue
   fi

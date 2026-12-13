@@ -37,8 +37,8 @@
 - 已完成 OneDrive 登录，并配置好 `~/.config/onedrive/config`、`sync_list`；
 - `onedrive.service` 用户服务已启用（`systemctl --user enable --now onedrive.service`）；
 - GenOffice 安装在 `/opt/GenOffice`（deb/rpm 包；AppImage 需先解包并用 `GENOFFICE_ROOT` 指定路径）；
-- Node.js **22.5+**（用到内置 `node:sqlite`）；
-- `python3`、`bash`。
+- Node.js **22.5+**（用到内置 `node:sqlite`）；如果没有，安装器会自动改用 GenOffice 自带的 Electron/Node 运行时，无需单独安装；
+- `bash`。
 
 ### 安装 abraunegg/onedrive
 
@@ -104,6 +104,27 @@ systemctl --user status onedrive.service
 
 ## 安装
 
+### 下载压缩包（推荐）
+
+1. 打开 [Releases](https://github.com/rongrong-drm/Gonux/releases)，下载最新的 `gonux-*.tar.gz`；
+2. 解压并运行安装脚本：
+
+```bash
+tar -xzf gonux-*.tar.gz
+cd gonux-*
+bash ./install.sh
+```
+
+压缩包已内置 `ws` 依赖，**不需要 `git clone`，也不需要 `npm install`**。系统仍然需要 abraunegg/onedrive 和 GenOffice；Node.js 22.5+ 是可选依赖，缺少时安装器会自动使用 GenOffice 自带的运行时。
+
+下载页同时提供 `.sha256` 校验文件，可选校验：
+
+```bash
+sha256sum -c gonux-*.tar.gz.sha256
+```
+
+### 从源码安装
+
 ```bash
 git clone https://github.com/rongrong-drm/Gonux.git
 cd Gonux
@@ -118,7 +139,7 @@ GENOFFICE_ONEDRIVE_UPLOAD_ONLY=1 bash ./install.sh
 
 `install.sh` 会：
 
-1. 把助手安装到 `~/.local/share/genoffice-onedrive/`，并安装 `ws` 依赖；
+1. 把助手安装到 `~/.local/share/genoffice-onedrive/`；压缩包会直接复制内置的 `ws`，源码安装缺少依赖时才调用 npm；
 2. 生成随机 token（`~/.local/share/genoffice-onedrive/token`）；
 3. 安装并启动 `~/.config/systemd/user/genoffice-onedrive-sync.service`；
 4. 通过 sudo 给 `/opt/GenOffice/resources/modules/*/preload/index.js` 追加按钮代码。
@@ -278,9 +299,29 @@ Gonux/
 │   ├── server.js              # 本地 WebSocket 助手
 │   ├── package.json
 │   └── package-lock.json
+├── scripts/
+│   └── package.sh             # 生成发布压缩包（内置 ws 依赖）
+├── .github/workflows/release.yml  # 推送 v* 标签时自动构建 Release
 ├── LICENSE
 ├── README.md
 └── README.en.md
+```
+
+## 发布
+
+维护者本地打开发布包：
+
+```bash
+bash scripts/package.sh
+```
+
+会在 `dist/` 生成 `gonux-<version>.tar.gz` 和对应的 `.sha256`。压缩包包含运行所需文件以及 `server/node_modules/ws`，使用者无需 npm。
+
+推送 `v*` 标签后，GitHub Actions 会自动构建并附加到 Release：
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
 ```
 
 ## License
