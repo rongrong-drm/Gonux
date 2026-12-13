@@ -6,6 +6,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Upload the build to the Snap Store (edge channel)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,7 +47,9 @@ jobs:
       #     --channels=edge --expires=2027-01-01T00:00:00Z login.txt
       # then store its contents as the SNAPCRAFT_STORE_CREDENTIALS secret.
       - name: Publish to the Snap Store (edge)
-        if: startsWith(github.ref, 'refs/tags/') && env.SNAPCRAFT_STORE_CREDENTIALS != ''
+        if: >-
+          (startsWith(github.ref, 'refs/tags/') || inputs.publish) &&
+          env.SNAPCRAFT_STORE_CREDENTIALS != ''
         env:
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
         uses: snapcore/action-publish@v1
