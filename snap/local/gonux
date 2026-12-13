@@ -1,0 +1,65 @@
+#!/bin/sh
+# Launcher for the Gonux snap.
+#
+# The snap is classic and built on `base: bare`, so it runs on the host
+# filesystem. This wrapper only locates a usable Node.js runtime (Node.js
+# 22.5+, which ships the built-in `node:sqlite` module) and then hands over
+# to the normal CLI.
+set -eu
+
+SNAP="${SNAP:-$(cd "$(dirname "$0")/.." && pwd)}"
+GENOFFICE_ROOT="${GENOFFICE_ROOT:-/opt/GenOffice}"
+
+# A runtime is usable when it is Node.js >= 22.5 and can load node:sqlite.
+node_ok() {
+  [ -n "${1:-}" ] || return 1
+  "$1" -e 'const v=process.versions.node.split(".").map(Number);process.exit(v[0]>22||(v[0]===22&&v[1]>=5)?0:1)' >/dev/null 2>&1 || return 1
+  "$1" -e 'require("node:sqlite")' >/dev/null 2>&1
+}
+
+NODE=""
+for candidate in "${GONUX_NODE:-}" "$(command -v node 2>/dev/null || true)" \
+  /usr/bin/node /usr/local/bin/node "$HOME/.local/bin/node"; do
+  if [ -n "$candidate" ] && [ -x "$candidate" ] && node_ok "$candidate"; then
+    NODE="$candidate"
+    break
+  fi
+done
+
+if [ -z "$NODE" ] && [ -x "$GENOFFICE_ROOT/genoffice" ]; then
+  ELECTRON_RUN_AS_NODE=1
+  export ELECTRON_RUN_AS_NODE
+  if node_ok "$GENOFFICE_ROOT/genoffice"; then
+    NODE="$GENOFFICE_ROOT/genoffice"
+  fi
+fi
+
+if [ -z "$NODE" ]; then
+  cat >&2 <<'EOF'
+gonux: no usable Node.js found.
+
+Gonux needs Node.js 22.5 or newer (it uses the built-in node:sqlite module),
+or a GenOffice install in /opt/GenOffice to borrow its runtime from.
+
+  Debian / Ubuntu:  sudo apt install nodejs
+  Fedora / RHEL:    sudo dnf install nodejs
+  Arch:             sudo pacman -S nodejs
+
+If GenOffice lives somewhere else, point GENOFFICE_ROOT at it.
+EOF
+  exit 1
+fi
+
+# The helper service runs outside the snap and defaults to /usr/bin/onedrive;
+# keep the installer's check consistent with that path when possible.
+if [ -z "${ONEDRIVE_BIN:-}" ] && [ ! -x /usr/bin/onedrive ]; then
+  for candidate in "$(command -v onedrive 2>/dev/null || true)" /usr/local/bin/onedrive "$HOME/.local/bin/onedrive"; do
+    if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+      ONEDRIVE_BIN="$candidate"
+      export ONEDRIVE_BIN
+      break
+    fi
+  done
+fi
+
+exec "$NODE" "$SNAP/bin/gonux.js" "$@"

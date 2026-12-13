@@ -1,0 +1,79 @@
+name: gonux
+title: Gonux
+version: '0.1.3'
+summary: WPS-style manual OneDrive sync button for GenOffice on Linux
+description: |
+  Gonux adds a WPS-style manual OneDrive sync button to GenOffice, the
+  Linux office suite from Genspark: it shows in real time whether the
+  current document is in sync, and clicking it saves the document first
+  and then syncs it to OneDrive immediately.
+
+  Features:
+  - Shows the sync state in the top-right corner of Docs, Sheets,
+    Slides, PDF, Markdown and HTML windows.
+  - One click saves the document, runs a single `onedrive --sync` and
+    then restores the OneDrive monitor service.
+  - Optional `--upload-only` fast mode that skips the remote diff check.
+  - Distinguishes not-synced, pending, unsaved, no-network, OneDrive
+    offline and storage-full states, with an inline panel to move a file
+    into ~/OneDrive.
+  - UI text follows GenOffice's language setting (23 languages) and
+    collapses to an icon-only button below 500 px window width.
+
+  Requirements:
+  - GenOffice installed from its deb or rpm package in /opt/GenOffice.
+  - abraunegg/onedrive (the `onedrive` command-line client) with a
+    logged-in account and an enabled `onedrive.service` user unit.
+  - Node.js 22.5 or newer; if it is missing, the GenOffice runtime is
+    used instead.
+
+  This is an unofficial extension. It does not modify GenOffice's
+  `app.asar`; it appends a small block to the module preload scripts.
+  GenOffice upgrades overwrite `resources/modules`, so run
+  `sudo gonux patch` again after an upgrade. Not affiliated with
+  Genspark or Microsoft.
+
+  The snap is a command-line installer: after `snap install` run
+  `sudo gonux install` to start the local helper service and patch
+  GenOffice.
+
+license: Apache-2.0
+website: https://github.com/rongrong-drm/Gonux
+source-code: https://github.com/rongrong-drm/Gonux
+issues: https://github.com/rongrong-drm/Gonux/issues
+contact: https://github.com/rongrong-drm/Gonux/issues
+
+# Gonux patches files owned by the system package manager in /opt/GenOffice
+# and installs a systemd user service, so it needs classic confinement.
+# `base: bare` keeps the host filesystem (bash, node, systemctl, onedrive)
+# visible instead of hiding it behind a base snap's /usr.
+base: bare
+build-base: core24
+confinement: classic
+grade: stable
+
+apps:
+  gonux:
+    command: bin/gonux
+
+parts:
+  gonux:
+    plugin: dump
+    source: .
+    stage:
+      - bin/
+      - inject/
+      - server/server.js
+      - server/package.json
+      - server/package-lock.json
+      - server/node_modules/
+      - scripts/
+      - install.sh
+      - uninstall.sh
+      - patch-genoffice.sh
+      - README.md
+      - README.en.md
+      - LICENSE
+    override-build: |
+      craftctl default
+      install -D -m 0755 "$CRAFT_PROJECT_DIR/snap/local/gonux" "$CRAFT_PART_INSTALL/bin/gonux"

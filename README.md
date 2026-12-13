@@ -127,6 +127,17 @@ bash ./install.sh
 sha256sum -c gonux-*.tar.gz.sha256
 ```
 
+### 从 Snap Store 安装
+
+```bash
+sudo snap install gonux --classic
+gonux install
+```
+
+snap 包里只有命令行、安装器和后台助手，GenOffice 与 abraunegg/onedrive 仍需单独安装。`gonux install` 会要求 sudo，因为它要往 `/opt/GenOffice/resources/modules/*/preload/index.js` 追加按钮代码；也正因如此这个 snap 使用 classic 隔离，首次上架需要商店人工审核。
+
+后台助手本身装在 snap 之外（`~/.local/share/genoffice-onedrive/`），所以刷新 snap 不会影响它；卸载前先执行 `gonux uninstall`，再 `snap remove gonux`。
+
 ### 通过 GitHub Packages 安装
 
 包发布在 GitHub Packages：`@rongrong-drm/gonux`。先配置一次 registry（公开包同样需要 token，这是 GitHub Packages 的限制）：

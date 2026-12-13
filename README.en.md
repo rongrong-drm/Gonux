@@ -127,6 +127,17 @@ An optional `.sha256` file is published next to the archive:
 sha256sum -c gonux-*.tar.gz.sha256
 ```
 
+### Install from the Snap Store
+
+```bash
+sudo snap install gonux --classic
+gonux install
+```
+
+The snap ships the CLI, the installer and the helper only — GenOffice and abraunegg/onedrive still have to be installed separately. `gonux install` asks for sudo because it appends the button to `/opt/GenOffice/resources/modules/*/preload/index.js`; that is also why the snap uses classic confinement, which the store reviews by hand before the first release goes stable.
+
+The helper itself is installed outside the snap, in `~/.local/share/genoffice-onedrive/`, so it keeps working when the snap is refreshed. Run `gonux uninstall` before `snap remove gonux` to remove it.
+
 ### Install from GitHub Packages
 
 The package lives at `@rongrong-drm/gonux` on GitHub Packages. Configure the registry once (public packages still require a token, which is a GitHub Packages limitation):
