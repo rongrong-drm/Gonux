@@ -4,6 +4,10 @@
 
 **Gonux = GenOffice OneDrive for Linux** — 给 [GenOffice](https://github.com/genspark-ai/genoffice) 加一个类似 WPS 的 OneDrive 手动同步按钮：实时显示当前文档是否已同步，点击后**先保存、再立即同步**。
 
+<p align="center">
+  <img src="docs/synced-en.png" alt="右上角的「已同步」按钮" width="900">
+</p>
+
 > 非官方扩展。不修改 GenOffice 的 `app.asar`，只在其模块 preload 末尾追加代码；GenOffice 升级覆盖 `resources/modules` 后需要重新执行补丁。与 Genspark、Microsoft 均无关联。
 
 ## 功能
