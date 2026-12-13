@@ -1,9 +1,8 @@
 # Gonux
 
 **English** · [简体中文](README.md)
-(translated by AI from Chinese)
 
-**Gonux = GenOffice OneDrive for Linux** — adds a WPS-style OneDrive sync button to [GenOffice](https://github.com/genspark-ai/genoffice): it shows whether the current document is in sync, and clicking it **saves first, then syncs immediately**.
+**Gonux = GenOffice OneDrive for Linux** — adds a WPS-style manual OneDrive sync button to [GenOffice](https://github.com/genspark-ai/genoffice): it shows in real time whether the current document is in sync, and clicking it **saves first, then syncs immediately**.
 
 > Unofficial extension. It does not modify GenOffice's `app.asar`; it only appends a small block to the module preload scripts. GenOffice upgrades overwrite `resources/modules`, so the patch must be re-applied afterwards. Not affiliated with Genspark or Microsoft.
 
@@ -12,10 +11,10 @@
 - Adds a status button to the top-right corner of Docs, Sheets, Slides, PDF, Markdown and HTML windows.
 - The button switches to **Not synced** immediately when you edit a document (it reads the app's own dirty state; it does not poll document content).
 - Clicking the button: saves the current document, stops `onedrive --monitor`, runs a single `onedrive --sync`, then restores the monitor service.
-- Optional **`--upload-only` fast mode**: uploads local changes only and skips the remote-diff check, which is handy for frequently saved small files; full sync remains the default.
+- Optional **`--upload-only` fast mode**: uploads local changes only and skips the remote-diff check; full sync remains the default.
 - Status meanings:
   - **Synced**: the file on disk matches the OneDrive database.
-  - **Not synced** (orange): the document has unsaved changes; clicking saves first.
+  - **Not synced** (orange): the document has unsaved changes; clicking saves the document first, then syncs it to OneDrive.
   - **Pending**: saved to disk but not uploaded yet.
   - **Not synced** (gray): the file is outside `~/OneDrive` or outside `sync_list`; clicking opens an inline panel that can move it into OneDrive.
   - **Unsaved**: the window has no saved file yet.
@@ -23,7 +22,7 @@
   - **OneDrive offline**: shown when the network is up but OneDrive is temporarily unreachable (orange).
   - **Storage full** (red): the OneDrive quota is exhausted, or there is not enough space for the current file; syncing will fail until files are removed or the quota is increased.
 - Below a 500 px window width it collapses to an icon-only button; hovering still shows the full status.
-- UI text follows GenOffice's language setting, covering all 23 UI languages GenOffice supports and updating immediately when the language changes.
+- UI text follows GenOffice's language setting, covering all 23 UI languages GenOffice supports and updating immediately when the language changes (every language except Chinese is translated from Chinese by AI).
 - While working it shows **Saving… / Syncing…**, then a result toast and a refreshed status.
 
 ## Requirements
@@ -141,7 +140,7 @@ npm install -g @rongrong-drm/gonux
 gonux install
 ```
 
-If you would rather not deal with a token, use the archive or source install below instead.
+If you would rather not deal with a token, use the archive or source install instead.
 
 Commands provided by `gonux`:
 
@@ -298,11 +297,7 @@ systemctl --user edit genoffice-onedrive-sync.service
 Environment=GENOFFICE_ONEDRIVE_SYNC_TIMEOUT=300000
 ```
 
-Then restart it:
-
-```bash
-systemctl --user restart genoffice-onedrive-sync.service
-```
+Then `systemctl --user restart genoffice-onedrive-sync.service`.
 
 ## Limitations and security
 
@@ -316,7 +311,7 @@ systemctl --user restart genoffice-onedrive-sync.service
 
 ```bash
 bash ./uninstall.sh
-# installed from npm:
+# installed with npm:
 gonux uninstall
 ```
 
@@ -375,16 +370,16 @@ The package shows up at <https://github.com/rongrong-drm/Gonux/pkgs/npm/gonux>; 
 
 If you get an npm account later, store an Automation token as the `NPM_TOKEN` secret and the same tag push will also publish to npmjs.
 
+## License
+
+Apache-2.0. GenOffice itself is also Apache-2.0; this project is an independent external patch and does not contain GenOffice source code.
+
 ## Naming note
 
-The public project name is **Gonux**. To avoid breaking existing installations, the internal systemd unit, data directory and environment variables still use the old names:
+The project is called **Gonux**, but its internal systemd unit, data directory and environment variables use these names:
 
 - `genoffice-onedrive-sync.service`
 - `~/.local/share/genoffice-onedrive/`
 - `GENOFFICE_ONEDRIVE_*`
 
-These are implementation details and do not affect usage. A future release can migrate them without user-visible changes.
-
-## License
-
-Apache-2.0. GenOffice itself is also Apache-2.0; this project is an independent external patch and does not contain GenOffice source code.
+This does not affect usage.
