@@ -352,7 +352,11 @@ Gonux/
 │   └── package-lock.json
 ├── scripts/
 │   └── package.sh             # build the release archive with ws bundled
+├── snap/
+│   ├── snapcraft.yaml         # Snap Store manifest (classic, base: bare)
+│   └── local/gonux            # snap launcher that picks a Node.js runtime
 ├── .github/workflows/release.yml  # build a Release when a v* tag is pushed
+├── .github/workflows/snap.yml     # build the snap; publish to edge on v* tags
 ├── LICENSE
 ├── README.md
 └── README.en.md
@@ -385,6 +389,26 @@ git push --follow-tags   # pushing the tag makes Actions publish
 The package shows up at <https://github.com/rongrong-drm/Gonux/pkgs/npm/gonux>; see "Install from GitHub Packages" above. Publishing uses the Actions `GITHUB_TOKEN`, so no extra secret is needed.
 
 If you get an npm account later, store an Automation token as the `NPM_TOKEN` secret and the same tag push will also publish to npmjs.
+
+### Publishing the snap
+
+`.github/workflows/snap.yml` builds `gonux_<version>_amd64.snap` on every push to `main` and uploads it as the `gonux-snap` artifact. Publishing runs only for `v*` tags, and only after store credentials exist. Generate them on any machine that has snapcraft (`sudo snap install snapcraft --classic` on Ubuntu):
+
+```bash
+snapcraft login
+snapcraft export-login --snaps=gonux --acls=package_push \
+  --channels=edge --expires=2027-01-01T00:00:00Z login.txt
+gh secret set SNAPCRAFT_STORE_CREDENTIALS < login.txt
+rm login.txt
+```
+
+The first upload registers the name `gonux` to the account that exported the login. Keep `version:` in `snap/snapcraft.yaml` in sync with `package.json`. To upload a build by hand instead:
+
+```bash
+snapcraft upload gonux_<version>_amd64.snap --release=edge
+```
+
+Classic confinement is reviewed by hand: a new snap can go to `edge` right away, while `beta`, `candidate` and `stable` stay blocked until the store team approves the classic request filed in the "store" category of <https://forum.snapcraft.io/>.
 
 ## License
 

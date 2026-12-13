@@ -352,7 +352,11 @@ Gonux/
 │   └── package-lock.json
 ├── scripts/
 │   └── package.sh             # 生成发布压缩包（内置 ws 依赖）
+├── snap/
+│   ├── snapcraft.yaml         # Snap Store 清单（classic，base: bare）
+│   └── local/gonux            # snap 启动器，负责找到可用的 Node.js
 ├── .github/workflows/release.yml  # 推送 v* 标签时自动构建 Release
+├── .github/workflows/snap.yml     # 构建 snap，推送 v* 标签时发到 edge
 ├── LICENSE
 ├── README.md
 └── README.en.md
@@ -385,6 +389,26 @@ git push --follow-tags   # 推送标签后 Actions 自动发布
 包会出现在 <https://github.com/rongrong-drm/Gonux/pkgs/npm/gonux>，安装方式见上文「通过 GitHub Packages 安装」。发布用的是 Actions 自带的 `GITHUB_TOKEN`，不需要额外配置 secret。
 
 如果以后有了 npm 账号，把 Automation token 存成仓库的 `NPM_TOKEN` secret，同一次标签发布也会同时发到 npmjs。
+
+### 发布 snap 包
+
+`.github/workflows/snap.yml` 会在每次推送到 `main` 时构建 `gonux_<version>_amd64.snap` 并作为 `gonux-snap` artifact 上传；只有打 `v*` 标签、且仓库里配好了商店凭证时才会真正上传到 Snap Store。凭证需要在任意一台装了 snapcraft 的机器上生成（Ubuntu 上 `sudo snap install snapcraft --classic`）：
+
+```bash
+snapcraft login
+snapcraft export-login --snaps=gonux --acls=package_push \
+  --channels=edge --expires=2027-01-01T00:00:00Z login.txt
+gh secret set SNAPCRAFT_STORE_CREDENTIALS < login.txt
+rm login.txt
+```
+
+第一次上传会把 `gonux` 这个名字注册到导出凭证的账号名下。`snap/snapcraft.yaml` 里的 `version:` 要和 `package.json` 保持一致。也可以手动上传已经构建好的包：
+
+```bash
+snapcraft upload gonux_<version>_amd64.snap --release=edge
+```
+
+classic 隔离需要商店人工审核：新包可以先发到 `edge`，但 `beta` / `candidate` / `stable` 要等 Snap 团队批准——在 <https://forum.snapcraft.io/> 的 "store" 分类里提交 classic 申请。
 
 ## License
 
