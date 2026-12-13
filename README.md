@@ -123,6 +123,30 @@ bash ./install.sh
 sha256sum -c gonux-*.tar.gz.sha256
 ```
 
+### 通过 npm 安装
+
+```bash
+npm install -g gonux
+gonux install
+```
+
+不想全局安装也可以用 `npx`：
+
+```bash
+npx gonux install
+```
+
+`gonux` 提供的命令：
+
+| 命令 | 作用 |
+| --- | --- |
+| `gonux install` | 安装后台助手并给 GenOffice 打补丁（默认命令） |
+| `gonux uninstall` | 停止服务、删除助手数据、还原 preload 补丁 |
+| `gonux patch` | GenOffice 升级后重新打补丁（需要 sudo，非 root 运行时会自动提权） |
+| `gonux package` | 生成自包含的发布压缩包 |
+
+通用选项：`--upload-only`（只上传本地改动）、`--port <端口>`（默认 47823）、`--genoffice-root <路径>`。npm 包已声明 `ws` 依赖，安装助手时直接复用，不需要联网下载。
+
 ### 从源码安装
 
 ```bash
@@ -281,6 +305,8 @@ Environment=GENOFFICE_ONEDRIVE_SYNC_TIMEOUT=300000
 
 ```bash
 bash ./uninstall.sh
+# 通过 npm 安装的用户：
+gonux uninstall
 ```
 
 会停止并删除用户服务、还原 6 个模块的 preload、删除 `~/.local/share/genoffice-onedrive/`。之后完全退出并重开 GenOffice。
@@ -289,6 +315,9 @@ bash ./uninstall.sh
 
 ```
 Gonux/
+├── package.json               # npm 包定义（name: gonux, bin: gonux）
+├── bin/
+│   └── gonux.js               # CLI 入口，把命令转发给下面的脚本
 ├── install.sh                 # 一键安装（服务 + 补丁）
 ├── uninstall.sh               # 卸载
 ├── patch-genoffice.sh         # 仅打/还原 preload 补丁
@@ -323,6 +352,16 @@ bash scripts/package.sh
 git tag v0.1.0
 git push origin v0.1.0
 ```
+
+发布到 npm：
+
+```bash
+npm login          # 首次需要登录
+npm version patch  # 或 minor / major，会更新版本号并打标签
+npm publish        # 发布到 https://www.npmjs.com/package/gonux
+```
+
+工作流里也带了发布步骤：给仓库配置 `NPM_TOKEN` secret（Automation 类型 token）后，推送 `v*` 标签会同时发布到 npm；没有配置则自动跳过。
 
 ## License
 

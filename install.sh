@@ -69,10 +69,22 @@ if [ -f "$ROOT/server/package-lock.json" ]; then
   install -m 644 "$ROOT/server/package-lock.json" "$DATA_DIR/package-lock.json"
 fi
 
+WS_SRC=""
 if [ -d "$ROOT/server/node_modules/ws" ]; then
+  WS_SRC="$ROOT/server/node_modules/ws"
+else
+  # npm 安装时依赖可能被提升到上层 node_modules，交给 Node 自己解析
+  WS_PKG="$("$NODE_BIN" -e 'try{process.stdout.write(require.resolve("ws/package.json",{paths:[process.argv[1]]}))}catch(_){}' "$ROOT" 2>/dev/null || true)"
+  if [ -n "$WS_PKG" ]; then
+    WS_SRC="$(dirname "$WS_PKG")"
+  fi
+fi
+
+if [ -n "$WS_SRC" ]; then
   say "复制内置依赖 ws"
   rm -rf "$DATA_DIR/node_modules"
-  cp -a "$ROOT/server/node_modules" "$DATA_DIR/node_modules"
+  mkdir -p "$DATA_DIR/node_modules"
+  cp -a "$WS_SRC" "$DATA_DIR/node_modules/ws"
 elif [ ! -d "$DATA_DIR/node_modules/ws" ]; then
   if ! command -v npm >/dev/null 2>&1; then
     warn "找不到 npm。请改用发布压缩包（已内置依赖），或先安装 npm。"

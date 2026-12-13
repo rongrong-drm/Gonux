@@ -1,0 +1,56 @@
+{
+  "name": "gonux",
+  "version": "0.1.0",
+  "description": "GenOffice OneDrive for Linux: a WPS-style manual OneDrive sync button for GenOffice",
+  "keywords": [
+    "genoffice",
+    "onedrive",
+    "sync",
+    "linux",
+    "electron",
+    "wps",
+    "cli"
+  ],
+  "license": "Apache-2.0",
+  "author": "rongrong-drm",
+  "homepage": "https://github.com/rongrong-drm/Gonux#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rongrong-drm/Gonux.git"
+  },
+  "bugs": {
+    "url": "https://github.com/rongrong-drm/Gonux/issues"
+  },
+  "bin": {
+    "gonux": "bin/gonux.js"
+  },
+  "files": [
+    "bin/",
+    "inject/",
+    "scripts/package.sh",
+    "server/server.js",
+    "server/package.json",
+    "server/package-lock.json",
+    "install.sh",
+    "uninstall.sh",
+    "patch-genoffice.sh",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "os": [
+    "linux"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prepack": "node --check bin/gonux.js && node --check server/server.js"
+  }
+}

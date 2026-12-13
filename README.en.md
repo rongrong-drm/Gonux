@@ -124,6 +124,30 @@ An optional `.sha256` file is published next to the archive:
 sha256sum -c gonux-*.tar.gz.sha256
 ```
 
+### Install from npm
+
+```bash
+npm install -g gonux
+gonux install
+```
+
+Or run it without a global install:
+
+```bash
+npx gonux install
+```
+
+Commands provided by `gonux`:
+
+| Command | What it does |
+| --- | --- |
+| `gonux install` | Install the helper service and patch GenOffice (default) |
+| `gonux uninstall` | Stop the service, delete the helper, restore the preload patches |
+| `gonux patch` | Re-apply the patch after a GenOffice upgrade (uses sudo when not root) |
+| `gonux package` | Build the self-contained release archive |
+
+Shared options: `--upload-only`, `--port <port>` (default 47823) and `--genoffice-root <path>`. The npm package declares `ws` as a dependency, so the installer reuses it and never needs to download anything.
+
 ### Install from source
 
 ```bash
@@ -286,6 +310,8 @@ systemctl --user restart genoffice-onedrive-sync.service
 
 ```bash
 bash ./uninstall.sh
+# installed from npm:
+gonux uninstall
 ```
 
 This stops and removes the user service, restores the six module preload files, and deletes `~/.local/share/genoffice-onedrive/`. Then fully quit and reopen GenOffice.
@@ -294,6 +320,9 @@ This stops and removes the user service, restores the six module preload files, 
 
 ```
 Gonux/
+├── package.json               # npm package manifest (name: gonux, bin: gonux)
+├── bin/
+│   └── gonux.js               # CLI entry that forwards commands to the scripts below
 ├── install.sh                 # one-shot installer (service + patch)
 ├── uninstall.sh               # uninstaller
 ├── patch-genoffice.sh         # apply/remove the preload patch only
@@ -328,6 +357,16 @@ Pushing a `v*` tag makes GitHub Actions build and attach the archive to a Releas
 git tag v0.1.0
 git push origin v0.1.0
 ```
+
+Publish to npm:
+
+```bash
+npm login          # once per machine
+npm version patch  # or minor / major: bumps the version and tags the commit
+npm publish        # publishes to https://www.npmjs.com/package/gonux
+```
+
+The workflow also publishes to npm when the repository has an `NPM_TOKEN` secret (an Automation token); without it the step is skipped.
 
 ## Naming note
 

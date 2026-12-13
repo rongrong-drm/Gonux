@@ -19,3 +19,4 @@ Thumbs.db
 /tmp/
 /test-output/
 dist/
+*.tgz
