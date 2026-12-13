@@ -34,7 +34,7 @@
 > **必须安装 [abraunegg/onedrive](https://github.com/abraunegg/onedrive)（Linux 上的 OneDrive 命令行客户端）。**
 > 不同发行版的包名不同：Arch 系 AUR 叫 `onedrive-abraunegg`；Debian / Ubuntu 与 Fedora / RHEL 系都叫 `onedrive`。
 > 本项目不直接连接微软服务器，也不会上传/下载文件；状态检查和同步都使用此客户端。
-> 若为安装该应用，按钮会显示「无法读取同步数据库」或同步失败。
+> 若未安装该应用，按钮会显示「无法读取同步数据库」或同步失败。
 
 - Linux + systemd 用户服务；
 - **abraunegg/onedrive**：提供 `/usr/bin/onedrive`、`~/.config/onedrive/` 和 `onedrive.service`；
