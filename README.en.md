@@ -23,7 +23,7 @@
   - **Not synced** (gray): the file is outside `~/OneDrive` or outside `sync_list`; clicking opens an inline panel that can move it into OneDrive.
   - **Unsaved**: the window has no saved file yet.
   - **No network**: shown when the device has no network connection (gray); clicking saves unsaved changes locally first.
-  - **OneDrive offline**: shown when the network is up but OneDrive is temporarily unreachable (orange).
+  - **OneDrive offline**: shown when the network is up but the OneDrive API is unreachable (orange). This covers public Wi-Fi sign-in pages, proxy interception, DNS hijacking, TLS man-in-the-middle and Microsoft service outages.
   - **Storage full** (red): the OneDrive quota is exhausted, or there is not enough space for the current file; syncing will fail until files are removed or the quota is increased.
 - Below a 500 px window width it collapses to an icon-only button; hovering still shows the full status.
 - UI text follows GenOffice's language setting, covering all 23 UI languages GenOffice supports and updating immediately when the language changes (every language except Chinese is translated from Chinese by AI).
@@ -275,7 +275,7 @@ GenOffice renderer
 - **Saving**: if the document is dirty when you click, Gonux clicks the app's own Save button and waits for `docs:save` / `workbook:save` / `slides:save` / `pdf:save` / `markdown:save` / `html:save` to return before starting the sync.
 - **Path detection**: the current path is captured from open/save/rename IPC calls. Paths are passed through `realpath`, so symlinks such as `~/GenOffice -> ~/OneDrive/GenOffice` are handled correctly.
 - **Clickability**: the button sits over the title-bar drag region, so it explicitly sets `-webkit-app-region: no-drag`; otherwise clicks would drag the window instead.
-- **Network state**: the helper probes `graph.microsoft.com:443` with a 1.6 s timeout, and the renderer also listens to `navigator.onLine` `online` / `offline` events; with no network the button shows **No network**.
+- **Network state**: the helper does not stop at a TCP connection to `graph.microsoft.com:443`; it makes a real HTTPS request (`GET /v1.0/me/drive/root`, 4 s timeout) with certificate validation and checks that the response really came from Microsoft Graph (the `request-id` header or Graph's JSON error shape). Public Wi-Fi sign-in pages, transparent proxies, DNS hijacking and TLS interception can complete the TCP handshake but fail this check: when nothing connects the button shows **No network**, and when something answers but it is not Microsoft Graph the button shows **OneDrive offline**. The renderer also listens to `navigator.onLine` `online` / `offline` events.
 - **Quota check**: the helper runs `onedrive --display-quota` periodically (cached for 10 minutes by default, refreshed after every sync) and parses `Remaining` bytes and `State`; it shows **Storage full** when the quota is `exceeded`, remaining is 0, or the remaining space is smaller than the current file. Quota errors in sync output also trigger a refresh.
 - **Narrow windows**: below 500 px the button switches to icon-only mode; the `title` tooltip still contains the status, path and details.
 
@@ -287,6 +287,7 @@ GenOffice renderer
 | `GENOFFICE_ONEDRIVE_PORT` | `47823` | Local WebSocket port |
 | `GENOFFICE_ONEDRIVE_SYNC_TIMEOUT` | `180000` | Single-sync timeout (milliseconds) |
 | `GENOFFICE_ONEDRIVE_UPLOAD_ONLY` | `0` | Set to `1`/`true`/`yes`/`on` to use `--upload-only` fast mode (upload only); default is full sync |
+| `GENOFFICE_ONEDRIVE_PROBE_URL` | `https://graph.microsoft.com/v1.0/me/drive/root?$select=id` | URL used for the network probe; normally no change is needed, but it can help when diagnosing proxies or private endpoints |
 | `ONEDRIVE_CONFIG_DIR` | `~/.config/onedrive` | Where the helper reads config/database |
 | `ONEDRIVE_BIN` | `/usr/bin/onedrive` | Path to the onedrive executable |
 

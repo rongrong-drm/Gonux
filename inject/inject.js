@@ -33,6 +33,7 @@
     var busy = false;
     var busyStage = null;
     var networkOnline = true;
+    var networkBlocked = false;
     try {
       networkOnline = navigator.onLine !== false;
     } catch (err) {
@@ -657,6 +658,11 @@
           }
           networkOnline = navOnline && status.networkOnline;
         }
+        if (typeof status.networkBlocked === 'boolean') {
+          networkBlocked = status.networkBlocked;
+        } else if (status.network && typeof status.network.blocked === 'boolean') {
+          networkBlocked = status.network.blocked;
+        }
         if (status.path && !currentPath && status.state !== 'no-file') currentPath = status.path;
         busy = Boolean(status.sync && status.sync.running);
         render();
@@ -914,7 +920,7 @@
         };
       }
 
-      if (offline) {
+      if (offline || networkBlocked) {
         return {
           kind: 'pending',
           label: t('offline'),
@@ -1492,6 +1498,7 @@
       window.addEventListener('resize', place, { passive: true });
       window.addEventListener('online', function () {
         networkOnline = true;
+        networkBlocked = false;
         render();
         connect();
         scheduleRefresh(0);

@@ -16,7 +16,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
-const net = require('node:net');
+const https = require('node:https');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
@@ -260,43 +260,163 @@ function readMonitorStatus() {
   };
 }
 
-// Quick "is there a working network path to Microsoft?" probe.
+// Layered "can OneDrive actually work?" probe.
+//
+// A TCP connect to graph.microsoft.com:443 proves very little: captive portals,
+// transparent proxies, DNS hijacking and TLS interception all complete the
+// handshake and then serve a login page or an error. So probe the real Graph
+// API over TLS and require a genuine Microsoft response (a 401 for the
+// unauthenticated /me/drive call carries a `request-id` header). Only a probe
+// that fails before the connection is classified as "offline"; anything that
+// connects but does not answer like Microsoft Graph is "blocked".
+//
 // Cached: successes for 15s, failures for 3s so a restored network shows up fast.
-let networkCache = { at: 0, online: true };
+const PROBE_URL =
+  process.env.GENOFFICE_ONEDRIVE_PROBE_URL ||
+  'https://graph.microsoft.com/v1.0/me/drive/root?$select=id';
+const PROBE_TIMEOUT_MS = 4000;
+
+let networkCache = {
+  at: 0,
+  result: { state: 'online', reason: 'unknown', statusCode: null, latencyMs: null },
+};
 let networkPending = null;
+
+// Microsoft Graph always returns a request-id (and usually the AGS diagnostic
+// header), even on 401/403. A captive portal or intercepting proxy will not.
+function looksLikeGraphResponse(res, body) {
+  const headers = res.headers || {};
+  if (headers['request-id'] || headers['x-ms-ags-diagnostic']) return true;
+  const type = String(headers['content-type'] || '');
+  if (!/application\/json/i.test(type)) return false;
+  return /"(error|@odata\.[a-z]+)"\s*:/.test(body);
+}
+
+function classifyProbeError(err) {
+  const code = (err && err.code) || '';
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'EAI_NODATA') {
+    return { state: 'offline', reason: 'dns' };
+  }
+  if (
+    code === 'ECONNREFUSED' ||
+    code === 'EHOSTUNREACH' ||
+    code === 'ENETUNREACH' ||
+    code === 'ENETDOWN' ||
+    code === 'ETIMEDOUT'
+  ) {
+    return { state: 'offline', reason: code === 'ETIMEDOUT' ? 'timeout' : 'connect' };
+  }
+  if (code === 'ECONNRESET' || code === 'EPIPE' || /CERT|SSL|TLS/i.test(code)) {
+    return { state: 'blocked', reason: /CERT|SSL|TLS/i.test(code) ? 'tls' : 'reset' };
+  }
+  return { state: 'blocked', reason: 'network' };
+}
 
 function probeNetwork() {
   const now = Date.now();
-  const ttl = networkCache.online ? 15000 : 3000;
-  if (now - networkCache.at < ttl) return Promise.resolve(networkCache.online);
+  const ttl = networkCache.result.state === 'online' ? 15000 : 3000;
+  if (now - networkCache.at < ttl) return Promise.resolve(networkCache.result);
   if (networkPending) return networkPending;
 
   networkPending = new Promise((resolve) => {
     let settled = false;
-    let socket;
-    const finish = (online) => {
+    let req;
+    let deadline;
+    const startedAt = Date.now();
+    const finish = (state, reason, extra) => {
       if (settled) return;
       settled = true;
-      networkCache = { at: Date.now(), online };
+      if (deadline) clearTimeout(deadline);
+      const result = {
+        state,
+        reason,
+        statusCode: (extra && extra.statusCode) || null,
+        latencyMs: Date.now() - startedAt,
+        at: Date.now(),
+      };
+      networkCache = { at: result.at, result };
       networkPending = null;
       try {
-        if (socket) socket.destroy();
+        if (req) req.destroy();
       } catch {
         /* ignore */
       }
-      resolve(online);
+      resolve(result);
     };
+
     try {
-      socket = net.connect({ host: 'graph.microsoft.com', port: 443 });
-    } catch {
-      finish(false);
+      req = https.request(
+        PROBE_URL,
+        {
+          method: 'GET',
+          agent: false,
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'Gonux-Network-Probe/1.0',
+          },
+        },
+        (res) => {
+          const chunks = [];
+          let size = 0;
+          res.on('data', (chunk) => {
+            if (size >= 8192) return;
+            chunks.push(chunk);
+            size += chunk.length;
+          });
+          res.on('end', () => {
+            const body = Buffer.concat(chunks).toString('utf8');
+            if (!looksLikeGraphResponse(res, body)) {
+              // Connected and got HTTP back, but not Microsoft Graph: captive
+              // portal, proxy interstitial, DNS hijack or TLS interception.
+              finish('blocked', 'unexpected-response', { statusCode: res.statusCode });
+              return;
+            }
+            if (res.statusCode >= 500) {
+              finish('blocked', 'service-error', { statusCode: res.statusCode });
+              return;
+            }
+            finish('online', 'ok', { statusCode: res.statusCode });
+          });
+          res.on('error', () => finish('blocked', 'response'));
+        }
+      );
+    } catch (err) {
+      const { state, reason } = classifyProbeError(err);
+      finish(state, reason);
       return;
     }
-    socket.setTimeout(1600, () => finish(false));
-    socket.once('connect', () => finish(true));
-    socket.once('error', () => finish(false));
+
+    req.setTimeout(PROBE_TIMEOUT_MS, () => {
+      const err = new Error('probe timeout');
+      err.code = 'ETIMEDOUT';
+      req.destroy(err);
+    });
+    deadline = setTimeout(() => {
+      const err = new Error('probe deadline');
+      err.code = 'ETIMEDOUT';
+      req.destroy(err);
+    }, PROBE_TIMEOUT_MS + 2000);
+    if (deadline.unref) deadline.unref();
+    req.on('error', (err) => {
+      const { state, reason } = classifyProbeError(err);
+      finish(state, reason);
+    });
+    req.end();
   });
   return networkPending;
+}
+
+function publicNetwork(result) {
+  return {
+    state: result.state,
+    online: result.state !== 'offline',
+    oneDrive: result.state === 'online',
+    blocked: result.state === 'blocked',
+    reason: result.reason,
+    statusCode: result.statusCode,
+    latencyMs: result.latencyMs,
+    checkedAt: result.at ? new Date(result.at).toISOString() : null,
+  };
 }
 
 let syncState = {
@@ -1017,9 +1137,11 @@ wss.on('connection', (ws) => {
     if (msg.type === 'status') {
       try {
         refreshQuotaIfStale();
-        const networkOnline = await probeNetwork();
+        const network = await probeNetwork();
         const status = computeStatus({ path: msg.path, name: msg.name });
-        status.networkOnline = networkOnline;
+        status.network = publicNetwork(network);
+        status.networkOnline = network.state !== 'offline';
+        status.networkBlocked = network.state === 'blocked';
         send({ type: 'status', requestId, status });
       } catch (err) {
         send({ type: 'error', requestId, error: String(err) });

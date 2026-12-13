@@ -23,7 +23,7 @@
   - **未同步**（灰色）：文件不在 `~/OneDrive` 或不在 `sync_list` 范围内；点击会展开内联面板，可直接把文件移入 OneDrive；
   - **未保存**：当前窗口还没有保存过的文件；
   - **无网络**：设备无法连接网络时显示（灰色）；点击会先把未保存修改保存到本地；
-  - **OneDrive 离线**：网络已连接但暂时访问不到 OneDrive 时显示（橙色）；
+  - **OneDrive 离线**：网络已连接但访问不到 OneDrive API 时显示（橙色），包括公共 Wi-Fi 登录页、代理拦截、DNS 劫持、TLS 中间人以及微软服务故障；
   - **空间已满**（红色）：OneDrive 配额已用尽，或剩余空间不足以容纳当前文件；此时同步会失败，需要清理文件或扩容；
 - 窗口宽度小于 500px 时自动切换为纯图标模式，只显示图标，悬停时显示完整状态；
 - 界面文案跟随 GenOffice 的语言设置，支持其全部 23 种 UI 语言，切换语言后立即生效（中文除外的语言由人工智能翻译自中文）；
@@ -275,7 +275,7 @@ GenOffice renderer
 - **保存**：点击同步时如果处于脏状态，会点击应用自己的保存按钮，并等待 `docs:save` / `workbook:save` / `slides:save` / `pdf:save` / `markdown:save` / `html:save` 返回，确认落盘后再开始同步。
 - **路径识别**：从打开/保存/重命名 IPC 中捕获当前文件路径；路径会做 `realpath`，因此 `~/GenOffice -> ~/OneDrive/GenOffice` 这样的软链接也能正确判断。
 - **可点击**：按钮位于标题栏拖动区，显式设置了 `-webkit-app-region: no-drag`，否则点击会被当成拖动窗口。
-- **网络状态**：助手用 1.6 秒超时探测 `graph.microsoft.com:443`，渲染进程同时监听 `navigator.onLine` 的 `online` / `offline` 事件；断网时按钮显示「无网络」。
+- **网络状态**：助手不只是测试 `graph.microsoft.com:443` 能否建立 TCP 连接，而是带证书校验发起一次真实的 HTTPS 请求（`GET /v1.0/me/drive/root`，4 秒超时），并核对响应确实来自 Microsoft Graph（`request-id` 响应头或 Graph 的 JSON 错误结构）。公共 Wi-Fi 登录页、透明代理、DNS 劫持或 TLS 中间人只能让 TCP 连通，却过不了这一步：完全连不上时显示「无网络」，连上了但响应不是微软 Graph 时显示「OneDrive 离线」。渲染进程同时监听 `navigator.onLine` 的 `online` / `offline` 事件。
 - **空间检查**：助手定期执行 `onedrive --display-quota`（默认缓存 10 分钟，每次同步后刷新），解析 `Remaining` 字节数和 `State`；配额 `exceeded`、剩余为 0，或剩余小于当前文件时显示「空间已满」。同步输出里出现配额错误也会触发刷新。
 - **窄窗口**：窗口宽度小于 500px 时自动切换为纯图标模式，文字隐藏，`title` 提示中仍包含状态、路径和详情。
 
@@ -287,6 +287,7 @@ GenOffice renderer
 | `GENOFFICE_ONEDRIVE_PORT` | `47823` | 本地 WebSocket 端口 |
 | `GENOFFICE_ONEDRIVE_SYNC_TIMEOUT` | `180000` | 单次同步超时（毫秒） |
 | `GENOFFICE_ONEDRIVE_UPLOAD_ONLY` | `0` | 设为 `1`/`true`/`yes`/`on` 时改用 `--upload-only` 快速模式（仅上传）；默认完整同步 |
+| `GENOFFICE_ONEDRIVE_PROBE_URL` | `https://graph.microsoft.com/v1.0/me/drive/root?$select=id` | 网络探测请求的地址；一般无需修改，排查代理或私有终结点时可用 |
 | `ONEDRIVE_CONFIG_DIR` | `~/.config/onedrive` | 助手读取配置/数据库的位置 |
 | `ONEDRIVE_BIN` | `/usr/bin/onedrive` | onedrive 可执行文件 |
 
