@@ -392,20 +392,19 @@ git push --follow-tags   # 推送标签后 Actions 自动发布
 
 ### 发布 snap 包
 
-`.github/workflows/snap.yml` 会在每次推送到 `main` 时构建 `gonux_<version>_amd64.snap` 并作为 `gonux-snap` artifact 上传；只有打 `v*` 标签、且仓库里配好了商店凭证时才会真正上传到 Snap Store。凭证需要在任意一台装了 snapcraft 的机器上生成（Ubuntu 上 `sudo snap install snapcraft --classic`）：
+`.github/workflows/snap.yml` 会在每次推送到 `main` 时构建 `gonux_<version>_amd64.snap` 并作为 `gonux-snap` artifact 上传；只有打 `v*` 标签（或手动运行并勾选 `publish`）、且仓库里配好了商店凭证时才会真正上传到 Snap Store。Ubuntu 上可以用 `sudo snap install snapcraft --classic && snapcraft export-login …` 生成凭证；没有 snapd 的机器（Arch、Fedora 等）用仓库里的脚本，走的是同一套商店 API：
 
 ```bash
-snapcraft login
-snapcraft export-login --snaps=gonux --acls=package_push \
-  --channels=edge --expires=2027-01-01T00:00:00Z login.txt
+uv run --with 'craft-store>=3.5' python scripts/snap-login.py gonux
 gh secret set SNAPCRAFT_STORE_CREDENTIALS < login.txt
 rm login.txt
 ```
 
-第一次上传会把 `gonux` 这个名字注册到导出凭证的账号名下。`snap/snapcraft.yaml` 里的 `version:` 要和 `package.json` 保持一致。也可以手动上传已经构建好的包：
+需要账号本身有密码（只通过 Google 登录的账号无法导出凭证），脚本会在终端里问邮箱、密码和二次验证码，除导出的 macaroon 外不落盘。第一次上传会把 `gonux` 这个名字注册到该账号，所以凭证必须来自应该拥有这个名字的账号。`snap/snapcraft.yaml` 里的 `version:` 要和 `package.json` 保持一致。也可以手动上传已经构建好的包：
 
 ```bash
-snapcraft upload gonux_<version>_amd64.snap --release=edge
+SNAPCRAFT_STORE_CREDENTIALS="$(cat login.txt)" \
+  snapcraft upload gonux_<version>_amd64.snap --release=edge
 ```
 
 classic 隔离需要商店人工审核：新包可以先发到 `edge`，但 `beta` / `candidate` / `stable` 要等 Snap 团队批准——在 <https://forum.snapcraft.io/> 的 "store" 分类里提交 classic 申请。

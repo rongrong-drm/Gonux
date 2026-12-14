@@ -392,20 +392,19 @@ If you get an npm account later, store an Automation token as the `NPM_TOKEN` se
 
 ### Publishing the snap
 
-`.github/workflows/snap.yml` builds `gonux_<version>_amd64.snap` on every push to `main` and uploads it as the `gonux-snap` artifact. Publishing runs only for `v*` tags, and only after store credentials exist. Generate them on any machine that has snapcraft (`sudo snap install snapcraft --classic` on Ubuntu):
+`.github/workflows/snap.yml` builds `gonux_<version>_amd64.snap` on every push to `main` and uploads it as the `gonux-snap` artifact. Publishing runs only for `v*` tags (or a manual run with `publish` checked), and only after store credentials exist. On Ubuntu, `sudo snap install snapcraft --classic && snapcraft export-login …` produces them; on a machine without snapd (Arch, Fedora, …) use the bundled helper, which talks to the same store API:
 
 ```bash
-snapcraft login
-snapcraft export-login --snaps=gonux --acls=package_push \
-  --channels=edge --expires=2027-01-01T00:00:00Z login.txt
+uv run --with 'craft-store>=3.5' python scripts/snap-login.py gonux
 gh secret set SNAPCRAFT_STORE_CREDENTIALS < login.txt
 rm login.txt
 ```
 
-The first upload registers the name `gonux` to the account that exported the login. Keep `version:` in `snap/snapcraft.yaml` in sync with `package.json`. To upload a build by hand instead:
+It needs a Snap Store account with a password (an account that only signs in through Google cannot export credentials) and asks for the password plus a two-factor code at the terminal; nothing is stored except the resulting macaroons. The first upload registers the name `gonux` to that account, so the credentials have to come from the account that should own the name. Keep `version:` in `snap/snapcraft.yaml` in sync with `package.json`. To upload a build by hand instead:
 
 ```bash
-snapcraft upload gonux_<version>_amd64.snap --release=edge
+SNAPCRAFT_STORE_CREDENTIALS="$(cat login.txt)" \
+  snapcraft upload gonux_<version>_amd64.snap --release=edge
 ```
 
 Classic confinement is reviewed by hand: a new snap can go to `edge` right away, while `beta`, `candidate` and `stable` stay blocked until the store team approves the classic request filed in the "store" category of <https://forum.snapcraft.io/>.
