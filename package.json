@@ -1,6 +1,6 @@
 {
   "name": "@rongrong-drm/gonux",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "GenOffice OneDrive for Linux: a WPS-style manual OneDrive sync button for GenOffice",
   "keywords": [
     "genoffice",
@@ -29,6 +29,7 @@
     "inject/",
     "scripts/package.sh",
     "scripts/autopatch.sh",
+    "scripts/ensure-onedrive.sh",
     "server/server.js",
     "server/package.json",
     "server/package-lock.json",

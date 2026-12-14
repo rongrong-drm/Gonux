@@ -1,6 +1,6 @@
 name: gonux
 title: Gonux
-version: '0.1.4'
+version: '0.1.5'
 summary: WPS-style manual OneDrive sync button for GenOffice on Linux
 description: |
   Gonux adds a WPS-style manual OneDrive sync button to GenOffice, the

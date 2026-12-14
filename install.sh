@@ -39,15 +39,14 @@ if [ "$NODE_OK" = 0 ]; then
   exit 1
 fi
 
-ONEDRIVE_BIN="${ONEDRIVE_BIN:-/usr/bin/onedrive}"
-if [ ! -x "$ONEDRIVE_BIN" ]; then
-  warn "找不到 OneDrive 客户端：$ONEDRIVE_BIN"
-  warn "本项目依赖 abraunegg/onedrive（Arch/CachyOS 包名 onedrive-abraunegg）。"
-  warn "安装：paru -S onedrive-abraunegg，然后 onedrive --version 确认。"
+say "检查 OneDrive 客户端"
+if ! ONEDRIVE_BIN="$(bash "$ROOT/scripts/ensure-onedrive.sh")"; then
+  warn "安装程序已中止：OneDrive 客户端不可用。"
   exit 1
 fi
 if ! systemctl --user list-unit-files onedrive.service >/dev/null 2>&1; then
   warn "没有找到 onedrive.service 用户单元；按钮仍可查看状态，但同步后不会自动恢复监控。"
+  warn "如尚未登录 OneDrive，请先运行 onedrive 完成授权，再执行：systemctl --user enable --now onedrive.service"
 fi
 
 say "安装后台助手到 $DATA_DIR"
@@ -123,6 +122,7 @@ WorkingDirectory=$DATA_DIR
 ExecStart=$NODE_BIN $DATA_DIR/server.js
 Environment=GENOFFICE_ONEDRIVE_PORT=$PORT
 Environment=GENOFFICE_ONEDRIVE_UPLOAD_ONLY=$UPLOAD_ONLY
+Environment="ONEDRIVE_BIN=$ONEDRIVE_BIN"
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=yes
@@ -194,6 +194,8 @@ cat <<EOF
      「已同步 / 待同步」胶囊按钮，点一下就立即同步。
 
 注意：
+  - 如果 OneDrive 尚未登录，请先运行 onedrive 完成微软账号授权，再执行
+    systemctl --user enable --now onedrive.service；
   - GenOffice 升级会覆盖 resources/modules 下的 preload，安装的
     gonux-repatch.path/timer 会自动重打补丁，无需手动处理；已打开的窗口
     仍需重启 GenOffice 才会加载新 preload；

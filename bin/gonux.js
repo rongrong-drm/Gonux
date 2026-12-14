@@ -14,7 +14,7 @@ const REQUIRES_LINUX = true;
 const COMMANDS = {
   install: {
     script: 'install.sh',
-    summary: '安装后台助手并为 GenOffice 打补丁（默认命令）',
+    summary: '安装 OneDrive（如缺失）、后台助手并为 GenOffice 打补丁（默认命令）',
   },
   uninstall: {
     script: 'uninstall.sh',
@@ -50,6 +50,9 @@ function usage() {
     '    --upload-only           只上传本地改动，跳过云端差异检查',
     '    --port <端口>           助手监听端口，默认 47823',
     '    --genoffice-root <路径> GenOffice 安装目录，默认 /opt/GenOffice',
+    '',
+    '  安装时会检测 OneDrive，缺失则按发行版自动用主包管理器安装；',
+    '  若缺失且没有网络，安装程序会直接中止。',
     '',
     '  示例:',
     '    gonux install --upload-only',
