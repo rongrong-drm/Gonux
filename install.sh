@@ -14,12 +14,13 @@ AUTOPATCH="${GENOFFICE_ONEDRIVE_AUTOPATCH:-1}"
 say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m!!\033[0m %s\n' "$*" >&2; }
 
-GENOFFICE_ROOT="${GENOFFICE_ROOT:-/opt/GenOffice}"
-if [ ! -d "$GENOFFICE_ROOT" ]; then
-  warn "找不到 GenOffice 安装目录：$GENOFFICE_ROOT"
-  warn "可用 GENOFFICE_ROOT=/path/to/GenOffice 指定。"
+say "检查 GenOffice"
+GENOFFICE_ROOT="${GENOFFICE_ROOT:-}"
+if ! GENOFFICE_ROOT="$(GENOFFICE_ROOT="$GENOFFICE_ROOT" bash "$ROOT/scripts/ensure-genoffice.sh")"; then
+  warn "安装程序已中止：GenOffice 不可用。"
   exit 1
 fi
+export GENOFFICE_ROOT
 
 NODE_BIN="$(command -v node 2>/dev/null || true)"
 NODE_OK=0

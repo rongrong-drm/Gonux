@@ -1,6 +1,6 @@
 name: gonux
 title: Gonux
-version: '0.1.5'
+version: '0.1.6'
 summary: WPS-style manual OneDrive sync button for GenOffice on Linux
 description: |
   Gonux adds a WPS-style manual OneDrive sync button to GenOffice, the
@@ -21,9 +21,11 @@ description: |
     collapses to an icon-only button below 500 px window width.
 
   Requirements:
-  - GenOffice installed from its deb or rpm package in /opt/GenOffice.
+  - GenOffice in /opt/GenOffice; `gonux install` installs it when
+    missing (deb/rpm/AUR package or official AppImage, needs network).
   - abraunegg/onedrive (the `onedrive` command-line client) with a
-    logged-in account and an enabled `onedrive.service` user unit.
+    logged-in account and an enabled `onedrive.service` user unit;
+    `gonux install` installs the client when missing.
   - Node.js 22.5 or newer; if it is missing, the GenOffice runtime is
     used instead.
 

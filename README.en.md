@@ -31,18 +31,40 @@
 
 ## Requirements
 
-> **The installer enforces [abraunegg/onedrive](https://github.com/abraunegg/onedrive) (the OneDrive command-line client for Linux).**
+> **The installer first enforces [GenOffice](https://github.com/genspark-ai/genoffice).**
+> It checks `/opt/GenOffice` by default: if present, installation continues; if missing, it detects the distribution and installs the official package (apt with the `.deb` on Debian/Ubuntu, dnf/zypper with the `.rpm` on Fedora/RHEL/openSUSE, `genoffice-bin` from the AUR on Arch, and the official AppImage extracted into `/opt/GenOffice` on other distributions).
+> **If GenOffice is missing and there is no network, the installer stops before changing anything.**
+
+> **It then enforces [abraunegg/onedrive](https://github.com/abraunegg/onedrive) (the OneDrive command-line client for Linux).**
 > It first looks for the `onedrive` command: if present, installation continues; if missing, it detects the distribution and installs the client through the primary package manager (pacman/AUR helper on Arch, apt on Debian/Ubuntu, dnf on Fedora/RHEL, zypper on openSUSE, and so on).
 > **If OneDrive is missing and there is no network, the installer stops before changing anything.**
 > Gonux does not talk to Microsoft servers directly and does not implement its own upload/download. Status checks and syncing are delegated to this client.
 
 - Linux with systemd (the helper is a user service; automatic re-patching uses system-level path/timer units).
+- **GenOffice**: installed automatically at `/opt/GenOffice`; for an AppImage or non-standard layout, point `GENOFFICE_ROOT` at the existing directory.
 - **abraunegg/onedrive**: provides `/usr/bin/onedrive`, `~/.config/onedrive/` and `onedrive.service` (installed automatically; the package name differs by distribution: `onedrive-abraunegg` from the AUR on Arch, `onedrive` almost everywhere else).
 - OneDrive login completed, with `~/.config/onedrive/config` and `sync_list` configured.
 - `onedrive.service` user unit enabled (`systemctl --user enable --now onedrive.service`).
-- GenOffice installed at `/opt/GenOffice` (deb/rpm package; for AppImage, extract it first and point `GENOFFICE_ROOT` at the extracted directory).
 - Node.js **22.5+** (uses the built-in `node:sqlite`); if absent, the installer falls back to GenOffice's bundled Electron/Node runtime, so no separate Node install is required.
 - `bash`.
+
+### Installing GenOffice
+
+You normally do not need to run anything in this section: `install.sh` / `gonux install` checks `/opt/GenOffice/genoffice` and, when it is missing, installs the official package automatically; without a network connection it stops before modifying anything. The commands below are for manual recovery if automatic installation fails, or if you prefer to install the app yourself first.
+
+```bash
+# Debian / Ubuntu
+sudo apt install ./genoffice_<version>_amd64.deb
+
+# Fedora / RHEL / openSUSE
+sudo dnf install ./genoffice-<version>.x86_64.rpm
+sudo zypper install ./genoffice-<version>.x86_64.rpm
+
+# Arch family
+paru -S genoffice-bin   # or yay -S genoffice-bin
+```
+
+On other distributions, download the AppImage from [GenOffice Releases](https://github.com/genspark-ai/genoffice/releases/latest). The installer extracts it into `/opt/GenOffice`; if you extract it yourself, point `GENOFFICE_ROOT` at the extracted application directory.
 
 ### Installing abraunegg/onedrive
 
@@ -121,7 +143,7 @@ cd gonux-*
 bash ./install.sh
 ```
 
-The archive bundles the `ws` dependency, so **no `git clone` and no `npm install` are needed**. The system still needs GenOffice; the installer detects and installs abraunegg/onedrive automatically (this step needs a network connection). Node.js 22.5+ is optional because the installer can fall back to GenOffice's bundled runtime.
+The archive bundles the `ws` dependency, so **no `git clone` and no `npm install` are needed**. Both GenOffice and abraunegg/onedrive are detected and installed automatically by the installer (missing components need a network connection). Node.js 22.5+ is optional because the installer can fall back to GenOffice's bundled runtime.
 
 An optional `.sha256` file is published next to the archive:
 
@@ -136,7 +158,7 @@ sudo snap install gonux --classic
 gonux install
 ```
 
-The snap ships the CLI, the installer and the helper only — GenOffice still has to be installed separately, while abraunegg/onedrive is detected and installed by `gonux install`. `gonux install` asks for sudo because it installs the system package and appends the button to `/opt/GenOffice/resources/modules/*/preload/index.js`; that is also why the snap uses classic confinement, which the store reviews by hand before the first release goes stable.
+The snap ships the CLI, the installer and the helper only; GenOffice and abraunegg/onedrive are both detected and installed by `gonux install`. `gonux install` asks for sudo because it installs the system packages and appends the button to `/opt/GenOffice/resources/modules/*/preload/index.js`; that is also why the snap uses classic confinement, which the store reviews by hand before the first release goes stable.
 
 The helper itself is installed outside the snap, in `~/.local/share/genoffice-onedrive/`, so it keeps working when the snap is refreshed. Run `gonux uninstall` before `snap remove gonux` to remove it.
 
@@ -163,7 +185,7 @@ Commands provided by `gonux`:
 
 | Command | What it does |
 | --- | --- |
-| `gonux install` | Install OneDrive if missing, install the helper and patch GenOffice (default) |
+| `gonux install` | Install GenOffice/OneDrive if missing, install the helper and patch GenOffice (default) |
 | `gonux uninstall` | Stop the service, delete the helper, restore the preload patches |
 | `gonux patch` | Re-apply the patch manually (normally unnecessary; upgrades are handled automatically; uses sudo) |
 | `gonux autopatch` | Install or remove the automatic re-patch service (`install` / `remove`) |
@@ -187,12 +209,13 @@ GENOFFICE_ONEDRIVE_UPLOAD_ONLY=1 bash ./install.sh
 
 `install.sh` will:
 
-1. Detect `onedrive`; if it is missing, install it with the distribution's primary package manager, and abort before touching the system when there is no network.
-2. Install the helper into `~/.local/share/genoffice-onedrive/`; the archive copies the bundled `ws`, while a source install only runs npm when the dependency is missing.
-3. Generate a random token at `~/.local/share/genoffice-onedrive/token`.
-4. Install and start `~/.config/systemd/user/genoffice-onedrive-sync.service` (recording the detected `ONEDRIVE_BIN`).
-5. Use sudo to append the button code to `/opt/GenOffice/resources/modules/*/preload/index.js`.
-6. Install system-level `gonux-repatch.path` + `gonux-repatch.timer` units so GenOffice upgrades re-apply the patch automatically (distribution agnostic, no package-manager hooks; set `GENOFFICE_ONEDRIVE_AUTOPATCH=0` to skip and remove existing units).
+1. Detect GenOffice; if it is missing, install the official deb/rpm/AUR package or AppImage for the distribution, and abort before touching the system when there is no network.
+2. Detect `onedrive`; if it is missing, install it with the distribution's primary package manager, and abort before touching the system when there is no network.
+3. Install the helper into `~/.local/share/genoffice-onedrive/`; the archive copies the bundled `ws`, while a source install only runs npm when the dependency is missing.
+4. Generate a random token at `~/.local/share/genoffice-onedrive/token`.
+5. Install and start `~/.config/systemd/user/genoffice-onedrive-sync.service` (recording the detected `ONEDRIVE_BIN`).
+6. Use sudo to append the button code to `/opt/GenOffice/resources/modules/*/preload/index.js`.
+7. Install system-level `gonux-repatch.path` + `gonux-repatch.timer` units so GenOffice upgrades re-apply the patch automatically (distribution agnostic, no package-manager hooks; set `GENOFFICE_ONEDRIVE_AUTOPATCH=0` to skip and remove existing units).
 
 After installation, **fully quit GenOffice (all windows) and reopen it**.
 
@@ -212,7 +235,7 @@ journalctl -u gonux-repatch.service -n 50
 For AppImage or a non-standard install path:
 
 ```bash
-GENOFFICE_ROOT=/path/to/squashfs-root/usr/lib/GenOffice bash ./install.sh
+GENOFFICE_ROOT=/path/to/squashfs-root bash ./install.sh
 ```
 
 ## Usage
@@ -306,7 +329,9 @@ GenOffice renderer
 
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
-| `GENOFFICE_ROOT` | `/opt/GenOffice` | GenOffice install directory (installer/patcher only) |
+| `GENOFFICE_ROOT` | `/opt/GenOffice` | GenOffice install directory; the installer installs it when missing, and a custom path switches to the AppImage method |
+| `GENOFFICE_VERSION` | Latest | Pin the GenOffice version installed automatically (for example `0.14.835`) |
+| `GENOFFICE_DOWNLOAD_BASE` | GitHub Releases | Base URL for GenOffice downloads during automatic installation; can point at a mirror |
 | `GENOFFICE_ONEDRIVE_PORT` | `47823` | Local WebSocket port |
 | `GENOFFICE_ONEDRIVE_SYNC_TIMEOUT` | `180000` | Single-sync timeout (milliseconds) |
 | `GENOFFICE_ONEDRIVE_UPLOAD_ONLY` | `0` | Set to `1`/`true`/`yes`/`on` to use `--upload-only` fast mode (upload only); default is full sync |
@@ -365,6 +390,8 @@ Gonux/
 │   └── package-lock.json
 ├── scripts/
 │   ├── autopatch.sh           # install/remove the automatic re-patch units
+│   ├── ensure-genoffice.sh    # install GenOffice for the distribution when missing
+│   ├── ensure-onedrive.sh     # install OneDrive for the distribution when missing
 │   └── package.sh             # build the release archive with ws bundled
 ├── snap/
 │   ├── snapcraft.yaml         # Snap Store manifest (classic, base: bare)

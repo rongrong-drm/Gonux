@@ -16,7 +16,7 @@ trap 'rm -rf "$STAGE"' EXIT
 say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 
 for file in install.sh uninstall.sh patch-genoffice.sh README.md README.en.md LICENSE \
-  scripts/autopatch.sh scripts/ensure-onedrive.sh \
+  scripts/autopatch.sh scripts/ensure-onedrive.sh scripts/ensure-genoffice.sh \
   inject/inject.js inject/i18n.js server/server.js server/package.json server/package-lock.json; do
   if [ ! -f "$file" ]; then
     echo "缺少文件：$file" >&2
@@ -51,12 +51,13 @@ node --check "$ROOT/server/server.js"
 PKG="$STAGE/$NAME"
 mkdir -p "$PKG/inject" "$PKG/scripts" "$PKG/server/node_modules"
 cp -p install.sh uninstall.sh patch-genoffice.sh README.md README.en.md LICENSE "$PKG/"
-cp -p scripts/autopatch.sh scripts/ensure-onedrive.sh "$PKG/scripts/"
+cp -p scripts/autopatch.sh scripts/ensure-onedrive.sh scripts/ensure-genoffice.sh "$PKG/scripts/"
 cp -p inject/inject.js inject/i18n.js "$PKG/inject/"
 cp -p server/server.js server/package.json server/package-lock.json "$PKG/server/"
 cp -a server/node_modules/ws "$PKG/server/node_modules/ws"
 chmod 755 "$PKG/install.sh" "$PKG/uninstall.sh" "$PKG/patch-genoffice.sh" \
-  "$PKG/scripts/autopatch.sh" "$PKG/scripts/ensure-onedrive.sh"
+  "$PKG/scripts/autopatch.sh" "$PKG/scripts/ensure-onedrive.sh" \
+  "$PKG/scripts/ensure-genoffice.sh"
 
 say "生成 $DIST/$NAME.tar.gz"
 mkdir -p "$DIST"

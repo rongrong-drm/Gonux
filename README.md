@@ -31,18 +31,40 @@
 
 ## 系统要求
 
-> **安装器会强制确保 [abraunegg/onedrive](https://github.com/abraunegg/onedrive)（Linux 上的 OneDrive 命令行客户端）已安装。**
+> **安装器会先强制确保 [GenOffice](https://github.com/genspark-ai/genoffice) 已安装。**
+> 默认检查 `/opt/GenOffice`：已安装则继续；未安装则自动识别发行版并安装官方包（Debian / Ubuntu 用 apt 安装 `.deb`，Fedora / RHEL / openSUSE 用 dnf / zypper 安装 `.rpm`，Arch 用 AUR 的 `genoffice-bin`，其他发行版把官方 AppImage 解包到 `/opt/GenOffice`）。
+> **如果既没有 GenOffice、也没有网络，安装器会在修改系统前中止。**
+
+> **随后会强制确保 [abraunegg/onedrive](https://github.com/abraunegg/onedrive)（Linux 上的 OneDrive 命令行客户端）已安装。**
 > 安装时先检测 `onedrive` 命令：已安装则直接继续；未安装则自动识别发行版，并通过系统主包管理器安装（Arch 系为 pacman/AUR 助手，Debian / Ubuntu 为 apt，Fedora / RHEL 为 dnf，openSUSE 为 zypper 等）。
 > **如果既没有 OneDrive、也没有网络，安装器会中止，不会修改系统。**
 > 本项目不直接连接微软服务器，也不会上传/下载文件；状态检查和同步都使用此客户端。
 
 - Linux + systemd（助手是用户服务；升级自动重打使用系统级 path/timer 单元）；
+- **GenOffice**：安装器会自动装到 `/opt/GenOffice`；若使用 AppImage 或非标准路径，可用 `GENOFFICE_ROOT` 指定已有目录；
 - **abraunegg/onedrive**：提供 `/usr/bin/onedrive`、`~/.config/onedrive/` 和 `onedrive.service`（安装器会自动安装；不同发行版包名不同：Arch 系 AUR 为 `onedrive-abraunegg`，其余多为 `onedrive`）；
 - 已完成 OneDrive 登录，并配置好 `~/.config/onedrive/config`、`sync_list`；
 - `onedrive.service` 用户服务已启用（`systemctl --user enable --now onedrive.service`）；
-- GenOffice 安装在 `/opt/GenOffice`（deb/rpm 包；AppImage 需先解包并用 `GENOFFICE_ROOT` 指定路径）；
 - Node.js **22.5+**（用到内置 `node:sqlite`）；如果没有，安装器会自动改用 GenOffice 自带的 Electron/Node 运行时，无需单独安装；
 - `bash`。
+
+### 安装 GenOffice
+
+通常不需要手动执行本节：`install.sh` / `gonux install` 会检测 `/opt/GenOffice/genoffice`，缺失时按发行版自动安装官方包；没有网络时会在修改任何文件之前中止。下面的命令用于自动安装失败时手动补装，或想提前自行安装。
+
+```bash
+# Debian / Ubuntu
+sudo apt install ./genoffice_<版本>_amd64.deb
+
+# Fedora / RHEL / openSUSE
+sudo dnf install ./genoffice-<版本>.x86_64.rpm
+sudo zypper install ./genoffice-<版本>.x86_64.rpm
+
+# Arch 系
+paru -S genoffice-bin   # 或 yay -S genoffice-bin
+```
+
+其他发行版可从 [GenOffice Releases](https://github.com/genspark-ai/genoffice/releases/latest) 下载 AppImage。安装器会自动解包到 `/opt/GenOffice`；如果自行解包，请把 `GENOFFICE_ROOT` 指向解包后的应用目录。
 
 ### 安装 abraunegg/onedrive
 
@@ -121,7 +143,7 @@ cd gonux-*
 bash ./install.sh
 ```
 
-压缩包已内置 `ws` 依赖，**不需要 `git clone`，也不需要 `npm install`**。系统仍然需要 GenOffice；abraunegg/onedrive 由安装器自动检测并安装（需要联网），Node.js 22.5+ 是可选依赖，缺少时安装器会自动使用 GenOffice 自带的运行时。
+压缩包已内置 `ws` 依赖，**不需要 `git clone`，也不需要 `npm install`**。GenOffice 与 abraunegg/onedrive 都由安装器自动检测并安装（缺失时需要联网），Node.js 22.5+ 是可选依赖，缺少时安装器会自动使用 GenOffice 自带的运行时。
 
 下载页同时提供 `.sha256` 校验文件，可选校验：
 
@@ -136,7 +158,7 @@ sudo snap install gonux --classic
 gonux install
 ```
 
-snap 包里只有命令行、安装器和后台助手，GenOffice 仍需单独安装；abraunegg/onedrive 由 `gonux install` 自动检测并安装。`gonux install` 会要求 sudo，因为它既要安装系统包，也要往 `/opt/GenOffice/resources/modules/*/preload/index.js` 追加按钮代码；也正因如此这个 snap 使用 classic 隔离，首次上架需要商店人工审核。
+snap 包里只有命令行、安装器和后台助手；GenOffice 与 abraunegg/onedrive 均由 `gonux install` 自动检测并安装。`gonux install` 会要求 sudo，因为它既要安装系统包，也要往 `/opt/GenOffice/resources/modules/*/preload/index.js` 追加按钮代码；也正因如此这个 snap 使用 classic 隔离，首次上架需要商店人工审核。
 
 后台助手本身装在 snap 之外（`~/.local/share/genoffice-onedrive/`），所以刷新 snap 不会影响它；卸载前先执行 `gonux uninstall`，再 `snap remove gonux`。
 
@@ -163,7 +185,7 @@ gonux install
 
 | 命令 | 作用 |
 | --- | --- |
-| `gonux install` | 安装 OneDrive（如缺失）、后台助手并给 GenOffice 打补丁（默认命令） |
+| `gonux install` | 安装 GenOffice / OneDrive（如缺失）、后台助手并打补丁（默认命令） |
 | `gonux uninstall` | 停止服务、删除助手数据、还原 preload 补丁 |
 | `gonux patch` | 手动重新打补丁（通常不需要，升级后会自动重打；需要 sudo） |
 | `gonux autopatch` | 安装或移除升级自动重打服务（`install` / `remove`） |
@@ -187,12 +209,13 @@ GENOFFICE_ONEDRIVE_UPLOAD_ONLY=1 bash ./install.sh
 
 `install.sh` 会：
 
-1. 检测 `onedrive`；未安装时按发行版自动使用主包管理器安装，若此时没有网络则直接中止；
-2. 把助手安装到 `~/.local/share/genoffice-onedrive/`；压缩包会直接复制内置的 `ws`，源码安装缺少依赖时才调用 npm；
-3. 生成随机 token（`~/.local/share/genoffice-onedrive/token`）；
-4. 安装并启动 `~/.config/systemd/user/genoffice-onedrive-sync.service`（并写入检测到的 `ONEDRIVE_BIN`）；
-5. 通过 sudo 给 `/opt/GenOffice/resources/modules/*/preload/index.js` 追加按钮代码；
-6. 安装系统级 `gonux-repatch.path` + `gonux-repatch.timer`，GenOffice 升级覆盖 preload 后自动重打（跨发行版、不依赖包管理器；设 `GENOFFICE_ONEDRIVE_AUTOPATCH=0` 可跳过并移除已有单元）。
+1. 检测 GenOffice；未安装时按发行版自动安装官方 deb / rpm / AUR 包或 AppImage，若此时没有网络则直接中止；
+2. 检测 `onedrive`；未安装时按发行版自动使用主包管理器安装，若此时没有网络则直接中止；
+3. 把助手安装到 `~/.local/share/genoffice-onedrive/`；压缩包会直接复制内置的 `ws`，源码安装缺少依赖时才调用 npm；
+4. 生成随机 token（`~/.local/share/genoffice-onedrive/token`）；
+5. 安装并启动 `~/.config/systemd/user/genoffice-onedrive-sync.service`（并写入检测到的 `ONEDRIVE_BIN`）；
+6. 通过 sudo 给 `/opt/GenOffice/resources/modules/*/preload/index.js` 追加按钮代码；
+7. 安装系统级 `gonux-repatch.path` + `gonux-repatch.timer`，GenOffice 升级覆盖 preload 后自动重打（跨发行版、不依赖包管理器；设 `GENOFFICE_ONEDRIVE_AUTOPATCH=0` 可跳过并移除已有单元）。
 
 装完后**完全退出 GenOffice（所有窗口）再重新打开**。
 
@@ -212,7 +235,7 @@ journalctl -u gonux-repatch.service -n 50
 AppImage 或非标准安装路径：
 
 ```bash
-GENOFFICE_ROOT=/path/to/squashfs-root/usr/lib/GenOffice bash ./install.sh
+GENOFFICE_ROOT=/path/to/squashfs-root bash ./install.sh
 ```
 
 ## 使用
@@ -306,7 +329,9 @@ GenOffice renderer
 
 | 环境变量 | 默认值 | 作用 |
 | --- | --- | --- |
-| `GENOFFICE_ROOT` | `/opt/GenOffice` | GenOffice 安装目录（仅安装/补丁时用） |
+| `GENOFFICE_ROOT` | `/opt/GenOffice` | GenOffice 安装目录；缺失时安装器会自动安装，自定义路径会改用 AppImage 安装 |
+| `GENOFFICE_VERSION` | 最新版 | 自动安装 GenOffice 时固定版本（如 `0.14.835`） |
+| `GENOFFICE_DOWNLOAD_BASE` | GitHub Releases | 自动安装 GenOffice 的下载基地址，可换成镜像 |
 | `GENOFFICE_ONEDRIVE_PORT` | `47823` | 本地 WebSocket 端口 |
 | `GENOFFICE_ONEDRIVE_SYNC_TIMEOUT` | `180000` | 单次同步超时（毫秒） |
 | `GENOFFICE_ONEDRIVE_UPLOAD_ONLY` | `0` | 设为 `1`/`true`/`yes`/`on` 时改用 `--upload-only` 快速模式（仅上传）；默认完整同步 |
@@ -365,6 +390,8 @@ Gonux/
 │   └── package-lock.json
 ├── scripts/
 │   ├── autopatch.sh           # 安装/移除升级自动重打单元
+│   ├── ensure-genoffice.sh    # 缺失时按发行版自动安装 GenOffice
+│   ├── ensure-onedrive.sh     # 缺失时按发行版自动安装 OneDrive
 │   └── package.sh             # 生成发布压缩包（内置 ws 依赖）
 ├── snap/
 │   ├── snapcraft.yaml         # Snap Store 清单（classic，base: bare）
