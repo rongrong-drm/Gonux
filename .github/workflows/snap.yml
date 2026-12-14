@@ -45,12 +45,13 @@ jobs:
       # environment variable in snapcraft 7.2+:
       #   scripts/snap-login.py gonux    (or snapcraft export-login on Ubuntu)
       #   gh secret set SNAPCRAFT_STORE_CREDENTIALS < login.txt
+      # The snap name is registered once by hand, and classic confinement has to
+      # be approved in https://forum.snapcraft.io/c/store-requests/classic-confinement/26
+      # (see docs/snap-classic-request.md) before a revision stops needing review.
       - name: Publish to the Snap Store (edge)
         if: >-
           (startsWith(github.ref, 'refs/tags/') || inputs.publish) &&
           env.SNAPCRAFT_STORE_CREDENTIALS != ''
         env:
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
-        run: |
-          snapcraft register gonux || echo "gonux is already registered"
-          snapcraft upload --release=edge "${{ steps.build.outputs.snap }}"
+        run: snapcraft upload --release=edge "${{ steps.build.outputs.snap }}"

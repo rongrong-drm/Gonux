@@ -407,7 +407,7 @@ SNAPCRAFT_STORE_CREDENTIALS="$(cat login.txt)" \
   snapcraft upload gonux_<version>_amd64.snap --release=edge
 ```
 
-Classic confinement is reviewed by hand: a new snap can go to `edge` right away, while `beta`, `candidate` and `stable` stay blocked until the store team approves the classic request filed in the "store" category of <https://forum.snapcraft.io/>.
+Classic confinement is reviewed by hand, so a freshly uploaded revision stays in `edge` as *pending review* until the store team approves the request filed in the "classic-confinement" category of <https://forum.snapcraft.io/>; the text of this project's request is kept in [`docs/snap-classic-request.md`](docs/snap-classic-request.md).
 
 ## License
 

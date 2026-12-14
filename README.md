@@ -407,7 +407,7 @@ SNAPCRAFT_STORE_CREDENTIALS="$(cat login.txt)" \
   snapcraft upload gonux_<version>_amd64.snap --release=edge
 ```
 
-classic 隔离需要商店人工审核：新包可以先发到 `edge`，但 `beta` / `candidate` / `stable` 要等 Snap 团队批准——在 <https://forum.snapcraft.io/> 的 "store" 分类里提交 classic 申请。
+classic 隔离需要商店人工审核：新上传的 revision 会以 *pending review* 状态停在 `edge`，要等 Snap 团队批准——申请提交在 <https://forum.snapcraft.io/> 的 "classic-confinement" 分类，本项目申请文案见 [`docs/snap-classic-request.md`](docs/snap-classic-request.md)。
 
 ## License
 
