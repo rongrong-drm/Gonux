@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Patch (or --remove) the GenOffice module preloads so every editor window gets
 # a OneDrive sync pill. Must run as root (install.sh calls it through sudo).
+# Running it again when the files are already patched is a no-op, so the
+# systemd timer/path units can call it repeatedly.
 #
 #   sudo ./patch-genoffice.sh
 #   sudo ./patch-genoffice.sh --remove
@@ -11,6 +13,10 @@ GENOFFICE_ROOT="${GENOFFICE_ROOT:-/opt/GenOffice}"
 MODULES=(docs sheets slides pdf markdown html)
 MODE="add"
 if [ "${1:-}" = "--remove" ]; then MODE="remove"; fi
+QUIET="${GENOFFICE_ONEDRIVE_QUIET:-0}"
+MARKER="genoffice-onedrive-sync BEGIN v1"
+
+log() { [ "$QUIET" = "1" ] || echo "$*"; }
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "请用 sudo 运行：sudo $0 ${1:-}" >&2
@@ -69,20 +75,31 @@ NODE
 fi
 
 patched=0
+unchanged=0
 missing=0
 for module in "${MODULES[@]}"; do
   file="$GENOFFICE_ROOT/resources/modules/$module/preload/index.js"
   if [ ! -f "$file" ]; then
-    echo "跳过不存在的模块：$module"
+    log "跳过不存在的模块：$module"
     missing=$((missing + 1))
     continue
   fi
 
-  if [ ! -f "$file.genoffice-onedrive-sync.orig" ]; then
+  # Fast path for --remove: nothing to strip.
+  if [ "$MODE" = "remove" ] && ! grep -qF "$MARKER" "$file"; then
+    unchanged=$((unchanged + 1))
+    continue
+  fi
+
+  # Refresh the upstream backup only when the file is not patched yet, so a
+  # GenOffice upgrade replaces a stale .orig with the new upstream file.
+  if [ "$MODE" = "add" ] && ! grep -qF "$MARKER" "$file"; then
     cp -a "$file" "$file.genoffice-onedrive-sync.orig"
   fi
 
-  tmp="$(mktemp --suffix=.cjs "${file}.tmp.XXXXXX")"
+  # Keep the temp file outside the watched preload directory: writing inside
+  # it would re-trigger the systemd path unit while the service is running.
+  tmp="$(mktemp --suffix=.cjs)"
   "$NODE_BIN" - "$file" "$tmp" "$BLOCK_FILE" "$MODE" <<'NODE'
 const fs = require('fs');
 const [file, out, blockPath, mode] = process.argv.slice(2);
@@ -99,6 +116,12 @@ if (mode === 'add') {
 fs.writeFileSync(out, text);
 NODE
 
+  if cmp -s "$tmp" "$file"; then
+    rm -f "$tmp"
+    unchanged=$((unchanged + 1))
+    continue
+  fi
+
   if ! "$NODE_BIN" --check "$tmp" >/dev/null 2>&1; then
     echo "语法检查失败，跳过：$file" >&2
     "$NODE_BIN" --check "$tmp" >&2 || true
@@ -111,17 +134,17 @@ NODE
   mv -f "$tmp" "$file"
   patched=$((patched + 1))
   if [ "$MODE" = "add" ]; then
-    echo "已注入：$module"
+    log "已注入：$module"
   else
-    echo "已移除：$module"
+    log "已移除：$module"
   fi
 done
 
 if [ "$MODE" = "add" ]; then
-  echo
-  echo "完成：$patched 个模块已注入，$missing 个模块跳过。"
-  echo "请完全退出并重新打开 GenOffice，使新的 preload 生效。"
+  log
+  log "完成：$patched 个模块已注入，$unchanged 个已是最新，$missing 个模块跳过。"
+  log "请完全退出并重新打开 GenOffice，使新的 preload 生效。"
 else
-  echo
-  echo "完成：$patched 个模块已还原。"
+  log
+  log "完成：$patched 个模块已还原，$unchanged 个无需改动。"
 fi

@@ -22,7 +22,11 @@ const COMMANDS = {
   },
   patch: {
     script: 'patch-genoffice.sh',
-    summary: '只重新打补丁，GenOffice 升级后使用（需要 sudo）',
+    summary: '只重新打补丁（通常不需要，升级后会自动重打；需要 sudo）',
+  },
+  autopatch: {
+    script: 'scripts/autopatch.sh',
+    summary: '安装或移除升级自动重打服务：gonux autopatch install|remove',
   },
   package: {
     script: 'scripts/package.sh',
@@ -111,7 +115,8 @@ function main() {
     }
   }
 
-  const needsSudo = name === 'patch' && typeof process.getuid === 'function' && process.getuid() !== 0;
+  const needsSudo = (name === 'patch' || name === 'autopatch') &&
+    typeof process.getuid === 'function' && process.getuid() !== 0;
   const file = needsSudo ? 'sudo' : 'bash';
   const args = needsSudo ? ['bash', scriptPath, ...passthrough] : [scriptPath, ...passthrough];
 

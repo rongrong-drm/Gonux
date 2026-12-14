@@ -9,6 +9,7 @@ UNIT_DIR="$HOME/.config/systemd/user"
 UNIT_NAME="genoffice-onedrive-sync.service"
 PORT="${GENOFFICE_ONEDRIVE_PORT:-47823}"
 UPLOAD_ONLY="${GENOFFICE_ONEDRIVE_UPLOAD_ONLY:-0}"
+AUTOPATCH="${GENOFFICE_ONEDRIVE_AUTOPATCH:-1}"
 
 say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m!!\033[0m %s\n' "$*" >&2; }
@@ -163,6 +164,26 @@ sudo env \
   GENOFFICE_ONEDRIVE_NODE="$NODE_BIN" \
   bash "$ROOT/patch-genoffice.sh"
 
+if [ "$AUTOPATCH" = "0" ]; then
+  warn "已按 GENOFFICE_ONEDRIVE_AUTOPATCH=0 跳过升级自动重打服务"
+  if [ -f /etc/systemd/system/gonux-repatch.path ]; then
+    say "移除已有的升级自动重打服务"
+    sudo env GENOFFICE_ROOT="$GENOFFICE_ROOT" bash "$ROOT/scripts/autopatch.sh" remove
+  fi
+elif ! command -v systemctl >/dev/null 2>&1 || [ ! -d /run/systemd/system ]; then
+  warn "当前环境没有运行中的 systemd，跳过升级自动重打服务；升级后请手动运行 sudo bash ./patch-genoffice.sh"
+else
+  say "安装升级自动重打服务（systemd path + timer，跨发行版）"
+  sudo env \
+    GENOFFICE_ONEDRIVE_TOKEN="$TOKEN" \
+    GENOFFICE_ONEDRIVE_PORT="$PORT" \
+    GENOFFICE_ONEDRIVE_HOME="$HOME" \
+    GENOFFICE_ONEDRIVE_DATA="$DATA_DIR" \
+    GENOFFICE_ROOT="$GENOFFICE_ROOT" \
+    GENOFFICE_ONEDRIVE_NODE="$NODE_BIN" \
+    bash "$ROOT/scripts/autopatch.sh" install
+fi
+
 cat <<EOF
 
 安装完成。
@@ -173,7 +194,10 @@ cat <<EOF
      「已同步 / 待同步」胶囊按钮，点一下就立即同步。
 
 注意：
-  - GenOffice 升级会覆盖 resources/modules 下的 preload，升级后重新运行
-    bash ./install.sh 即可恢复按钮；
-  - 卸载：bash ./uninstall.sh（会同时移除后台服务与按钮补丁）。
+  - GenOffice 升级会覆盖 resources/modules 下的 preload，安装的
+    gonux-repatch.path/timer 会自动重打补丁，无需手动处理；已打开的窗口
+    仍需重启 GenOffice 才会加载新 preload；
+  - 不想自动重打时，可用 GENOFFICE_ONEDRIVE_AUTOPATCH=0 重新安装，或
+    sudo systemctl disable --now gonux-repatch.path gonux-repatch.timer；
+  - 卸载：bash ./uninstall.sh（会同时移除后台服务、自动重打单元与按钮补丁）。
 EOF

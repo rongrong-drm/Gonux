@@ -8,7 +8,7 @@
   <img src="docs/synced-en.png" alt="The Synced button in the top-right corner" width="900">
 </p>
 
-> Unofficial extension. It does not modify GenOffice's `app.asar`; it only appends a small block to the module preload scripts. GenOffice upgrades overwrite `resources/modules`, so the patch must be re-applied afterwards. Not affiliated with Genspark or Microsoft.
+> Unofficial extension. It does not modify GenOffice's `app.asar`; it only appends a small block to the module preload scripts. GenOffice upgrades overwrite `resources/modules`, and the installed systemd path/timer units re-apply the patch automatically. Not affiliated with Genspark or Microsoft.
 
 ## Features
 
@@ -36,7 +36,7 @@
 > Gonux does not talk to Microsoft servers directly and does not implement its own upload/download. Status checks and syncing are delegated to this client.
 > Without it, the button will show "Cannot read sync database" or syncing will fail.
 
-- Linux with a systemd user session.
+- Linux with systemd (the helper is a user service; automatic re-patching uses system-level path/timer units).
 - **abraunegg/onedrive**: provides `/usr/bin/onedrive`, `~/.config/onedrive/` and `onedrive.service`.
 - OneDrive login completed, with `~/.config/onedrive/config` and `sync_list` configured.
 - `onedrive.service` user unit enabled (`systemctl --user enable --now onedrive.service`).
@@ -163,7 +163,8 @@ Commands provided by `gonux`:
 | --- | --- |
 | `gonux install` | Install the helper service and patch GenOffice (default) |
 | `gonux uninstall` | Stop the service, delete the helper, restore the preload patches |
-| `gonux patch` | Re-apply the patch after a GenOffice upgrade (uses sudo when not root) |
+| `gonux patch` | Re-apply the patch manually (normally unnecessary; upgrades are handled automatically; uses sudo) |
+| `gonux autopatch` | Install or remove the automatic re-patch service (`install` / `remove`) |
 | `gonux package` | Build the self-contained release archive |
 
 Shared options: `--upload-only`, `--port <port>` (default 47823) and `--genoffice-root <path>`. The package declares `ws` as a dependency, so the installer reuses it and never needs to download anything.
@@ -188,13 +189,21 @@ GENOFFICE_ONEDRIVE_UPLOAD_ONLY=1 bash ./install.sh
 2. Generate a random token at `~/.local/share/genoffice-onedrive/token`.
 3. Install and start `~/.config/systemd/user/genoffice-onedrive-sync.service`.
 4. Use sudo to append the button code to `/opt/GenOffice/resources/modules/*/preload/index.js`.
+5. Install system-level `gonux-repatch.path` + `gonux-repatch.timer` units so GenOffice upgrades re-apply the patch automatically (distribution agnostic, no package-manager hooks; set `GENOFFICE_ONEDRIVE_AUTOPATCH=0` to skip and remove existing units).
 
 After installation, **fully quit GenOffice (all windows) and reopen it**.
 
-If the button disappears after a GenOffice upgrade, re-apply the patch:
+The patch is restored automatically after an upgrade, so no manual step is needed. Only run this if automatic re-patching is disabled or systemd is not running:
 
 ```bash
 sudo bash ./patch-genoffice.sh
+```
+
+Automatic re-patch unit status and logs:
+
+```bash
+systemctl status gonux-repatch.path gonux-repatch.timer
+journalctl -u gonux-repatch.service -n 50
 ```
 
 For AppImage or a non-standard install path:
@@ -298,6 +307,7 @@ GenOffice renderer
 | `GENOFFICE_ONEDRIVE_PORT` | `47823` | Local WebSocket port |
 | `GENOFFICE_ONEDRIVE_SYNC_TIMEOUT` | `180000` | Single-sync timeout (milliseconds) |
 | `GENOFFICE_ONEDRIVE_UPLOAD_ONLY` | `0` | Set to `1`/`true`/`yes`/`on` to use `--upload-only` fast mode (upload only); default is full sync |
+| `GENOFFICE_ONEDRIVE_AUTOPATCH` | `1` | Enable the automatic re-patch service during install; set to `0` to skip and remove existing units |
 | `GENOFFICE_ONEDRIVE_PROBE_URL` | `https://graph.microsoft.com/v1.0/me/drive/root?$select=id` | URL used for the network probe; normally no change is needed, but it can help when diagnosing proxies or private endpoints |
 | `ONEDRIVE_CONFIG_DIR` | `~/.config/onedrive` | Where the helper reads config/database |
 | `ONEDRIVE_BIN` | `/usr/bin/onedrive` | Path to the onedrive executable |
@@ -318,7 +328,7 @@ Then `systemctl --user restart genoffice-onedrive-sync.service`.
 ## Limitations and security
 
 - Linux + systemd only; macOS and Windows are not supported.
-- Implemented by modifying `/opt/GenOffice/resources/modules/**/preload/index.js`. **GenOffice upgrades overwrite these files**, so run `sudo bash ./patch-genoffice.sh` again after an upgrade.
+- Implemented by modifying `/opt/GenOffice/resources/modules/**/preload/index.js`. GenOffice upgrades overwrite these files; the installed `gonux-repatch.path`/`gonux-repatch.timer` units re-apply the patch automatically. This does not rely on pacman/apt/dnf hooks, so AppImage and manually extracted updates are covered too. Already-open windows still need a GenOffice restart before the new preload is loaded.
 - The helper listens only on `127.0.0.1` / `::1` and validates a random token. The token is embedded in root-readable preload files, so the trust model is a single-user desktop; it is not intended for shared multi-user machines.
 - Syncing means "stop monitor → one-shot sync → restore monitor". If the sync times out, the app is not blocked and the monitor is still restored.
 - UI compatibility with future GenOffice versions is not guaranteed. If the button disappears or stops updating after an upgrade, open an issue with your GenOffice version.
@@ -331,7 +341,7 @@ bash ./uninstall.sh
 gonux uninstall
 ```
 
-This stops and removes the user service, restores the six module preload files, and deletes `~/.local/share/genoffice-onedrive/`. Then fully quit and reopen GenOffice.
+This stops and removes the user service plus the system-level `gonux-repatch.path`/`gonux-repatch.timer` units, restores the six module preload files, and deletes `~/.local/share/genoffice-onedrive/`. Then fully quit and reopen GenOffice.
 
 ## Project layout
 
@@ -351,6 +361,7 @@ Gonux/
 │   ├── package.json
 │   └── package-lock.json
 ├── scripts/
+│   ├── autopatch.sh           # install/remove the automatic re-patch units
 │   └── package.sh             # build the release archive with ws bundled
 ├── snap/
 │   ├── snapcraft.yaml         # Snap Store manifest (classic, base: bare)

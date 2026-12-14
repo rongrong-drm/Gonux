@@ -8,7 +8,7 @@
   <img src="docs/synced-en.png" alt="右上角的「已同步」按钮" width="900">
 </p>
 
-> 非官方扩展。不修改 GenOffice 的 `app.asar`，只在其模块 preload 末尾追加代码；GenOffice 升级覆盖 `resources/modules` 后需要重新执行补丁。与 Genspark、Microsoft 均无关联。
+> 非官方扩展。不修改 GenOffice 的 `app.asar`，只在其模块 preload 末尾追加代码；GenOffice 升级覆盖 `resources/modules` 后，安装的 systemd path/timer 单元会自动重打补丁，无需手动处理。与 Genspark、Microsoft 均无关联。
 
 ## 功能
 
@@ -36,7 +36,7 @@
 > 本项目不直接连接微软服务器，也不会上传/下载文件；状态检查和同步都使用此客户端。
 > 若未安装该应用，按钮会显示「无法读取同步数据库」或同步失败。
 
-- Linux + systemd 用户服务；
+- Linux + systemd（助手是用户服务；升级自动重打使用系统级 path/timer 单元）；
 - **abraunegg/onedrive**：提供 `/usr/bin/onedrive`、`~/.config/onedrive/` 和 `onedrive.service`；
 - 已完成 OneDrive 登录，并配置好 `~/.config/onedrive/config`、`sync_list`；
 - `onedrive.service` 用户服务已启用（`systemctl --user enable --now onedrive.service`）；
@@ -163,7 +163,8 @@ gonux install
 | --- | --- |
 | `gonux install` | 安装后台助手并给 GenOffice 打补丁（默认命令） |
 | `gonux uninstall` | 停止服务、删除助手数据、还原 preload 补丁 |
-| `gonux patch` | GenOffice 升级后重新打补丁（需要 sudo，非 root 运行时会自动提权） |
+| `gonux patch` | 手动重新打补丁（通常不需要，升级后会自动重打；需要 sudo） |
+| `gonux autopatch` | 安装或移除升级自动重打服务（`install` / `remove`） |
 | `gonux package` | 生成自包含的发布压缩包 |
 
 通用选项：`--upload-only`（只上传本地改动）、`--port <端口>`（默认 47823）、`--genoffice-root <路径>`。包已声明 `ws` 依赖，安装助手时直接复用，不需要联网下载。
@@ -187,14 +188,22 @@ GENOFFICE_ONEDRIVE_UPLOAD_ONLY=1 bash ./install.sh
 1. 把助手安装到 `~/.local/share/genoffice-onedrive/`；压缩包会直接复制内置的 `ws`，源码安装缺少依赖时才调用 npm；
 2. 生成随机 token（`~/.local/share/genoffice-onedrive/token`）；
 3. 安装并启动 `~/.config/systemd/user/genoffice-onedrive-sync.service`；
-4. 通过 sudo 给 `/opt/GenOffice/resources/modules/*/preload/index.js` 追加按钮代码。
+4. 通过 sudo 给 `/opt/GenOffice/resources/modules/*/preload/index.js` 追加按钮代码；
+5. 安装系统级 `gonux-repatch.path` + `gonux-repatch.timer`，GenOffice 升级覆盖 preload 后自动重打（跨发行版、不依赖包管理器；设 `GENOFFICE_ONEDRIVE_AUTOPATCH=0` 可跳过并移除已有单元）。
 
 装完后**完全退出 GenOffice（所有窗口）再重新打开**。
 
-如果只是 GenOffice 升级后按钮消失，重新打补丁即可：
+升级后补丁会自动恢复，无需手动操作；只有在禁用自动重打或 systemd 未运行时才需要手动执行：
 
 ```bash
 sudo bash ./patch-genoffice.sh
+```
+
+自动重打单元的状态与日志：
+
+```bash
+systemctl status gonux-repatch.path gonux-repatch.timer
+journalctl -u gonux-repatch.service -n 50
 ```
 
 AppImage 或非标准安装路径：
@@ -298,6 +307,7 @@ GenOffice renderer
 | `GENOFFICE_ONEDRIVE_PORT` | `47823` | 本地 WebSocket 端口 |
 | `GENOFFICE_ONEDRIVE_SYNC_TIMEOUT` | `180000` | 单次同步超时（毫秒） |
 | `GENOFFICE_ONEDRIVE_UPLOAD_ONLY` | `0` | 设为 `1`/`true`/`yes`/`on` 时改用 `--upload-only` 快速模式（仅上传）；默认完整同步 |
+| `GENOFFICE_ONEDRIVE_AUTOPATCH` | `1` | 安装时是否启用升级自动重打；设为 `0` 跳过并移除已有单元 |
 | `GENOFFICE_ONEDRIVE_PROBE_URL` | `https://graph.microsoft.com/v1.0/me/drive/root?$select=id` | 网络探测请求的地址；一般无需修改，排查代理或私有终结点时可用 |
 | `ONEDRIVE_CONFIG_DIR` | `~/.config/onedrive` | 助手读取配置/数据库的位置 |
 | `ONEDRIVE_BIN` | `/usr/bin/onedrive` | onedrive 可执行文件 |
@@ -318,7 +328,7 @@ Environment=GENOFFICE_ONEDRIVE_SYNC_TIMEOUT=300000
 ## 已知限制与安全说明
 
 - 只支持 Linux + systemd；macOS / Windows 未适配。
-- 通过修改 `/opt/GenOffice/resources/modules/**/preload/index.js` 实现，**GenOffice 升级会覆盖**，需重新运行 `sudo bash ./patch-genoffice.sh`。
+- 通过修改 `/opt/GenOffice/resources/modules/**/preload/index.js` 实现。GenOffice 升级会覆盖这些文件；安装的 `gonux-repatch.path`/`gonux-repatch.timer` 会在替换后自动重打，不依赖 pacman/apt/dnf 钩子，AppImage 或手动解压更新同样适用。已打开的窗口仍需重启 GenOffice 才会加载新 preload。
 - 助手只监听 `127.0.0.1` / `::1`，并用随机 token 校验；但 token 会写进 root 可读的 preload 文件，因此信任模型是「单用户桌面」，不适合多用户共用机器。
 - 同步过程是「停止监控 → 单次同步 → 恢复监控」；如果同步超时，应用不会被阻塞，监控仍会恢复。
 - 不保证与未来 GenOffice 版本的 UI 结构兼容；升级后若按钮不出现或状态不更新，请提 issue 并附版本号。
@@ -331,7 +341,7 @@ bash ./uninstall.sh
 gonux uninstall
 ```
 
-会停止并删除用户服务、还原 6 个模块的 preload、删除 `~/.local/share/genoffice-onedrive/`。之后完全退出并重开 GenOffice。
+会停止并删除用户服务与系统级 `gonux-repatch.path`/`gonux-repatch.timer` 自动重打单元、还原 6 个模块的 preload、删除 `~/.local/share/genoffice-onedrive/`。之后完全退出并重开 GenOffice。
 
 ## 目录结构
 
@@ -351,6 +361,7 @@ Gonux/
 │   ├── package.json
 │   └── package-lock.json
 ├── scripts/
+│   ├── autopatch.sh           # 安装/移除升级自动重打单元
 │   └── package.sh             # 生成发布压缩包（内置 ws 依赖）
 ├── snap/
 │   ├── snapcraft.yaml         # Snap Store 清单（classic，base: bare）

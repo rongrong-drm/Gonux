@@ -1,6 +1,6 @@
 name: gonux
 title: Gonux
-version: '0.1.3'
+version: '0.1.4'
 summary: WPS-style manual OneDrive sync button for GenOffice on Linux
 description: |
   Gonux adds a WPS-style manual OneDrive sync button to GenOffice, the
@@ -29,9 +29,9 @@ description: |
 
   This is an unofficial extension. It does not modify GenOffice's
   `app.asar`; it appends a small block to the module preload scripts.
-  GenOffice upgrades overwrite `resources/modules`, so run
-  `sudo gonux patch` again after an upgrade. Not affiliated with
-  Genspark or Microsoft.
+  GenOffice upgrades overwrite `resources/modules`, so the installer
+  also enables a system-level systemd path unit and timer that re-apply
+  the patch automatically. Not affiliated with Genspark or Microsoft.
 
   The snap is a command-line installer: after `snap install` run
   `sudo gonux install` to start the local helper service and patch
